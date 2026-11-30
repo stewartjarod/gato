@@ -355,7 +355,7 @@
       "action": {
         "type": "http",
         "method": "POST",
-        "url": "https://user@x.example.org/"
+        "url": "https://user@example.org/"
       },
       "v2": true,
       "expect": "http 'url': user names in URLs are not allowed"
