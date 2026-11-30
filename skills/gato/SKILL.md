@@ -95,9 +95,11 @@ All in the first-party registry (`gato info <name>` for every input):
 - `counter`, `toggle-var` (`name`): values the daemon remembers across restarts; `gato ctl var list` shows them.
 - `world-clock` (`tz`, an IANA name such as `Europe/Paris`), `timer` (one clock per key, rings from any page).
 
+The user saves the OBS password first (`gato secret set obs` reads it from their terminal; never run it for them),
+then:
+
 ```
 gato add obs-record
-gato secret set obs
 gato set 2 obs-record --with password=secret:obs
 gato add home-assistant
 gato set 4 home-assistant --with host=homeassistant.local --with token=secret:ha --with entity=light.desk

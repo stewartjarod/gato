@@ -343,16 +343,16 @@ The value Gato's shell pushes under `key` (`lights.on`, `lights.brightness`, `li
 
 ```json
 {
-  "schema": 1, "name": "counter", "description": "Counts presses; hold resets it.",
+  "schema": 1, "name": "tally", "description": "Counts presses; hold resets it.",
   "controls": ["key", "dial"],
   "inputs": { "name": { "type": "string", "default": "count" } },
-  "state": { "use": "var", "name": "count.{input.name}" },
+  "state": { "use": "var", "name": "tally.{input.name}" },
   "render": { "title": "{input.name}", "value": "{state.value|default:'0'}" },
   "on": {
-    "press": { "type": "add", "var": "count.{input.name}", "by": 1 },
-    "hold":  { "type": "set", "var": "count.{input.name}", "value": 0 },
-    "cw":    { "type": "add", "var": "count.{input.name}", "by": 1 },
-    "ccw":   { "type": "add", "var": "count.{input.name}", "by": -1 }
+    "press": { "type": "add", "var": "tally.{input.name}", "by": 1 },
+    "hold":  { "type": "set", "var": "tally.{input.name}", "value": 0 },
+    "cw":    { "type": "add", "var": "tally.{input.name}", "by": 1 },
+    "ccw":   { "type": "add", "var": "tally.{input.name}", "by": -1 }
   }
 }
 ```
