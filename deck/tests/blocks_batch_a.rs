@@ -92,10 +92,17 @@ fn open_url_opens_only_plain_web_links() {
 fn launch_checks_every_value_before_the_eval_in_omarchy_launch_or_focus() {
     let t = fresh_tmp("ol");
     let rec = t.join("rec");
+    // Like the real script: the pattern is $1 and $2 is eval'd, so a value that slipped through
+    // would run. uwsm-app stands in for the launcher and records its words.
     stub(
         &t,
         "omarchy-launch-or-focus",
-        &format!("printf '[%s]' \"$@\" >> {}", rec.display()),
+        &format!("printf '[%s]' \"$1\" >> {}\neval exec $2", rec.display()),
+    );
+    stub(
+        &t,
+        "uwsm-app",
+        &format!("shift; printf '<%s>' \"$@\" >> {}", rec.display()),
     );
     let s = script("launch", "launch.sh");
     let go = |i: &[(&str, &str)]| run(&s, &t, &t, &["act", "press"], i).0;
@@ -104,51 +111,87 @@ fn launch_checks_every_value_before_the_eval_in_omarchy_launch_or_focus() {
         go(&[("COMMAND", "firefox"), ("ARGS", ""), ("CLASS", "")]),
         0
     );
-    assert_eq!(seen(), "[firefox][uwsm-app -- firefox ]");
+    assert_eq!(seen(), "[firefox]<firefox>");
     std::fs::remove_file(&rec).unwrap();
     assert_eq!(
         go(&[
             ("COMMAND", "/usr/bin/ghostty"),
             ("ARGS", "--title=a,b -e htop"),
-            ("CLASS", "com.mitchellh.ghostty")
+            ("CLASS", "ghostty")
         ]),
         0
     );
-    assert_eq!(
-        seen(),
-        "[com.mitchellh.ghostty][uwsm-app -- /usr/bin/ghostty --title=a,b -e htop]"
-    );
+    assert_eq!(seen(), "[ghostty]</usr/bin/ghostty><--title=a,b><-e><htop>");
     std::fs::remove_file(&rec).unwrap();
+    let mut hostile: Vec<(String, String, String)> = vec![];
+    let junk = [
+        "; rm -rf ~",
+        "$(id)",
+        "`id`",
+        "a|b",
+        "'a'",
+        "\"a\"",
+        "a&b",
+        "a>b",
+        "a\nb",
+        "a*",
+        "a{b}",
+        "a~",
+        "a\\b",
+        "a#b",
+        "a(b)",
+        "a[b]",
+        "a!b",
+        "\u{e9}x",
+        "a?b",
+        "a<b",
+        "a^b",
+    ];
+    for j in junk {
+        hostile.push((j.into(), "".into(), "x".into()));
+        hostile.push(("ok".into(), j.into(), "".into()));
+        hostile.push(("ok".into(), "".into(), j.into()));
+    }
     for (c, a, k) in [
         ("", "", ""),
         ("-x", "", ""),
         ("a b", "", ""),
-        ("a;b", "", ""),
-        ("$(id)", "", ""),
-        ("a`id`", "", ""),
-        ("a\nb", "", ""),
-        ("~/x", "", ""),
-        ("x*", "", ""),
-        ("ok", "; rm -rf ~", ""),
-        ("ok", "$(id)", ""),
-        ("ok", "`id`", ""),
-        ("ok", "a|b", ""),
-        ("ok", "'a'", ""),
-        ("ok", "\"a\"", ""),
-        ("ok", "a&b", ""),
-        ("ok", "a>b", ""),
-        ("ok", "a\nb", ""),
-        ("ok", "a*", ""),
+        ("/x/-y", "", ""),
+        ("g++", "", ""),
+        ("a.b", "", ""),
         ("ok", "", "-x"),
         ("ok", "", "a b"),
-        ("ok", "", "a;b"),
-        ("ok", "", "a\"b"),
+        ("ok", "", "a.b"),
+        ("ok", "", "a+b"),
+        ("ok", "", "a*"),
+        ("ok", "", "a|b"),
     ] {
+        hostile.push((c.into(), a.into(), k.into()));
+    }
+    for (c, a, k) in &hostile {
         assert_eq!(
             go(&[("COMMAND", c), ("ARGS", a), ("CLASS", k)]),
             2,
             "{c:?} {a:?} {k:?}"
         );
+    }
+    // Invalid UTF-8 bytes in any value.
+    use std::os::unix::ffi::OsStrExt;
+    for var in ["COMMAND", "ARGS", "CLASS"] {
+        let st = Command::new("/bin/sh")
+            .arg(&s)
+            .args(["act", "press"])
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", t.display()))
+            .env("GATO_INPUT_COMMAND", "ok")
+            .env("GATO_INPUT_CLASS", "ok")
+            .env(
+                format!("GATO_INPUT_{var}"),
+                std::ffi::OsStr::from_bytes(b"a\xff\xfeb"),
+            )
+            .status()
+            .unwrap();
+        assert_eq!(st.code(), Some(2), "{var}");
     }
     assert_eq!(seen(), "", "nothing may run for a refused value");
 }
@@ -232,6 +275,28 @@ fn audio_output_state_and_cycling() {
         ),
     );
     assert_eq!(run(&s, &t, &t, &[], &[]).1, "{\"name\":\"Averyvery\"}\n");
+    // A busy desktop: hundreds of client lines before the Audio section, and a huge tail.
+    let busy = format!(
+        "PipeWire 'p'\n \u{2514}\u{2500} Clients:\n{}\n{}",
+        "        33. client [1.6.9]\n".repeat(400),
+        &STATUS[STATUS.find("Audio").unwrap()..]
+    );
+    wpctl_stub(
+        &t,
+        &format!(
+            "{busy}{}",
+            "Settings\n".to_string() + &"x\n".repeat(100_000)
+        ),
+    );
+    assert_eq!(run(&s, &t, &t, &[], &[]).1, "{\"name\":\"Headset\"}\n");
+    wpctl_stub(
+        &t,
+        &STATUS.replace(
+            "RZ04-0318 Gaming Headset [Kraken Ultimate] Analog Stereo",
+            "\u{201c}\u{201d}-",
+        ),
+    );
+    assert_eq!(run(&s, &t, &t, &[], &[]).1, "{\"name\":\"Output\"}\n");
     // No default marker, no sinks, or wpctl failing: a fixed word, and a press does nothing.
     std::fs::remove_file(t.join("rec")).unwrap();
     wpctl_stub(&t, &STATUS.replace("│  *   63.", "│      63."));
@@ -295,6 +360,17 @@ fn sound_plays_only_files_in_scope_and_hold_stops_it() {
     }
     assert!(!rec.exists(), "pw-play must not run for a refused file");
     assert_eq!(play("~/Music/a.wav"), 0);
+    for bad in ["-x", "--help", "a b", "a;b", "a/b", "a$b", "\u{e9}"] {
+        let c = run(
+            &s,
+            &t,
+            &home,
+            &["act", "play"],
+            &[("FILE", "~/Music/a.wav"), ("TARGET", bad)],
+        )
+        .0;
+        assert_eq!(c, 2, "{bad:?}");
+    }
     let pidfile = home.join("run/gato-sound-").display().to_string();
     let pf = std::fs::read_dir(home.join("run"))
         .unwrap()
@@ -303,6 +379,52 @@ fn sound_plays_only_files_in_scope_and_hold_stops_it() {
         .unwrap()
         .path();
     assert!(pf.display().to_string().starts_with(&pidfile));
+    // A second key plays its own file and stopping one never stops the other.
+    std::fs::write(home.join("Music/b.wav"), "x").unwrap();
+    assert_eq!(
+        run(
+            &s,
+            &t,
+            &home,
+            &["act", "play"],
+            &[("FILE", "~/Music/b.wav")]
+        )
+        .0,
+        0
+    );
+    assert_eq!(std::fs::read_dir(home.join("run")).unwrap().count(), 2);
+    let pidfiles: Vec<_> = std::fs::read_dir(home.join("run"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    let pids: Vec<u32> = pidfiles
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap().trim().parse().unwrap())
+        .collect();
+    assert_eq!(
+        run(
+            &s,
+            &t,
+            &home,
+            &["act", "stop"],
+            &[("FILE", "~/Music/b.wav")]
+        )
+        .0,
+        0
+    );
+    assert_eq!(std::fs::read_dir(home.join("run")).unwrap().count(), 1);
+    let left = std::fs::read_dir(home.join("run"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let left_pid: u32 = std::fs::read_to_string(&left)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(pids.contains(&left_pid) && Path::new(&format!("/proc/{left_pid}")).exists());
     let mut got = String::new();
     for _ in 0..50 {
         got = std::fs::read_to_string(&rec).unwrap_or_default();
@@ -311,14 +433,24 @@ fn sound_plays_only_files_in_scope_and_hold_stops_it() {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    assert_eq!(got, format!("--\n{h}/Music/a.wav\n"));
+    assert!(got.starts_with(&format!("--\n{h}/Music/a.wav\n")), "{got}");
     let pid: u32 = std::fs::read_to_string(&pf)
         .unwrap()
         .trim()
         .parse()
         .unwrap();
     assert!(Path::new(&format!("/proc/{pid}")).exists());
-    assert_eq!(run(&s, &t, &home, &["act", "stop"], &[]).0, 0);
+    assert_eq!(
+        run(
+            &s,
+            &t,
+            &home,
+            &["act", "stop"],
+            &[("FILE", "~/Music/a.wav")]
+        )
+        .0,
+        0
+    );
     assert!(!pf.exists());
     for _ in 0..50 {
         if !Path::new(&format!("/proc/{pid}")).exists() {
@@ -331,6 +463,109 @@ fn sound_plays_only_files_in_scope_and_hold_stops_it() {
         "stop kills the player"
     );
     // A stale pid file naming some other process is never signalled.
-    std::fs::write(&pf, "1").unwrap();
-    assert_eq!(run(&s, &t, &home, &["act", "stop"], &[]).0, 0);
+    let mut other = Command::new("sleep").arg("30").spawn().unwrap();
+    std::fs::write(&pf, other.id().to_string()).unwrap();
+    assert_eq!(
+        run(
+            &s,
+            &t,
+            &home,
+            &["act", "stop"],
+            &[("FILE", "~/Music/a.wav")]
+        )
+        .0,
+        0
+    );
+    assert!(
+        other.try_wait().unwrap().is_none(),
+        "a pid that is not pw-play is never signalled"
+    );
+    other.kill().unwrap();
+    other.wait().unwrap();
+    // A valid target goes after a fixed option, before the `--`.
+    std::fs::remove_file(&rec).unwrap();
+    let c = run(
+        &s,
+        &t,
+        &home,
+        &["act", "play"],
+        &[
+            ("FILE", "~/Music/a.wav"),
+            ("TARGET", "alsa_output.pci-0000_0c:1"),
+        ],
+    )
+    .0;
+    assert_eq!(c, 0);
+    let mut got = String::new();
+    for _ in 0..50 {
+        got = std::fs::read_to_string(&rec).unwrap_or_default();
+        if got.contains("a.wav") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(
+        got,
+        format!("--target=alsa_output.pci-0000_0c:1\n--\n{h}/Music/a.wav\n")
+    );
+    run(
+        &s,
+        &t,
+        &home,
+        &["act", "stop"],
+        &[("FILE", "~/Music/a.wav")],
+    );
+}
+
+#[test]
+fn media_control_maps_inputs_to_playerctl_and_checks_the_player() {
+    let t = fresh_tmp("om");
+    let rec = t.join("rec");
+    stub(
+        &t,
+        "playerctl",
+        &format!("printf '<%s>' \"$@\" >> {}", rec.display()),
+    );
+    let s = script("media-control", "media.sh");
+    let seen = || std::fs::read_to_string(&rec).unwrap_or_default();
+    let go = |input: &str, action: &str, player: &str| {
+        run(
+            &s,
+            &t,
+            &t,
+            &["act", input],
+            &[("ACTION", action), ("PLAYER", player)],
+        )
+        .0
+    };
+    for (action, want) in [
+        ("play-pause", "<play-pause>"),
+        ("next", "<next>"),
+        ("previous", "<previous>"),
+        ("stop", "<stop>"),
+    ] {
+        assert_eq!(go("press", action, "active"), 0);
+        assert_eq!(seen(), want);
+        std::fs::remove_file(&rec).unwrap();
+    }
+    assert_eq!(go("cw", "stop", ""), 0);
+    assert_eq!(go("ccw", "stop", "spotify"), 0);
+    assert_eq!(seen(), "<next><--player=spotify><previous>");
+    std::fs::remove_file(&rec).unwrap();
+    for bad in [
+        "-x",
+        "--all-players",
+        "a b",
+        "a;b",
+        "a$b",
+        "a/b",
+        "a\nb",
+        "\u{e9}",
+    ] {
+        assert_eq!(go("press", "play-pause", bad), 2, "{bad:?}");
+    }
+    for bad in ["--list-all", "shell", "play-pause; id"] {
+        assert_eq!(go("press", bad, "active"), 2, "{bad:?}");
+    }
+    assert_eq!(seen(), "");
 }

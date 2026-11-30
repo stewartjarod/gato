@@ -5,7 +5,7 @@
 [ "$1" = act ] || exit 0
 url=${GATO_INPUT_URL-}
 case $url in
-  http://?* | https://?*) ;;
+  [Hh][Tt][Tt][Pp]://?* | [Hh][Tt][Tt][Pp][Ss]://?*) ;;
   *) echo "open-url: only http:// and https:// links" >&2; exit 2 ;;
 esac
 case $url in

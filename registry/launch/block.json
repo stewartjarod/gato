@@ -19,7 +19,7 @@
     "class": {
       "type": "string",
       "default": "",
-      "description": "window class or title word to focus instead of launching; defaults to the program name"
+      "description": "window class or title word to focus instead of launching (letters, digits, _ and -); defaults to the program name, which must then fit the same characters"
     },
     "label": {
       "type": "string",
@@ -52,6 +52,8 @@
   "requires": [
     "omarchy-launch-or-focus",
     "hyprctl",
-    "jq"
+    "jq",
+    "uwsm-app",
+    "setsid"
   ]
 }

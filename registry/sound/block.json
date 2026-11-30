@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "sound",
-  "description": "Play a sound file; hold stops it.",
+  "description": "Play a sound file; it plays until it ends, hold stops it.",
   "controls": [
     "key"
   ],
@@ -20,6 +20,11 @@
       "type": "string",
       "default": "󰕾",
       "description": "one Nerd Font glyph"
+    },
+    "target": {
+      "type": "string",
+      "default": "",
+      "description": "optional output: a sink id or node name (letters, digits, . _ : -); empty is the default output"
     }
   },
   "render": {

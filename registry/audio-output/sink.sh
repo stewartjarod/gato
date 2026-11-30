@@ -1,14 +1,14 @@
 #!/bin/sh
 # audio-output: no arguments prints state {"name": short label of the default output}; "act press"
-# switches to the next output (wraps around). Reads `wpctl status` (bounded) and only ever passes
+# switches to the next output (wraps around). Reads `wpctl status` (first 64 KiB, stops at the end of the Sinks section) and only ever passes
 # a numeric id to `wpctl set-default`.
 sinks() {
   # Lines of the Audio > Sinks section as "<star-or-dash> <id> <name>".
-  wpctl status 2>/dev/null | head -n 300 | awk '
+  wpctl status 2>/dev/null | head -c 65536 | awk '
     /^Audio/ { a = 1; next }
-    /^(Video|Settings)/ { a = 0 }
+    /^(Video|Settings)/ { exit }
     a && /Sinks:/ { s = 1; next }
-    a && s && /^ *(├|└)─/ { s = 0 }
+    a && s && /^ *(├|└)─/ { exit }
     a && s {
       line = $0; sub(/^[ │]*/, "", line)
       star = "-"; if (line ~ /^\*/) { star = "*"; sub(/^\* */, "", line) }
@@ -43,6 +43,8 @@ case $1 in
   *)
     name=$(sinks | awk '$1 == "*" { $1 = ""; $2 = ""; sub(/^ +/, ""); print; exit }')
     [ -n "$name" ] || { printf '{"name":"none"}\n'; exit 0; }
-    n=$(short "$name"); printf '{"name":"%s"}\n' "${n:-none}"
+    n=$(short "$name")
+    [ ${#n} -ge 2 ] || n=Output
+    printf '{"name":"%s"}\n' "$n"
     ;;
 esac

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "open-url",
-  "description": "Open a web page in the default browser.",
+  "description": "Open a web page in the default browser (http or https).",
   "controls": [
     "key"
   ],

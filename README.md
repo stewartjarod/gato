@@ -32,7 +32,7 @@ Minimum Omarchy: **4.0.4** (`OMARCHY_MIN_VERSION`).
 | Prompter | `wl-mirror`, `slurp`, `jq`, `psmisc`. For the Prompter display: `displaylink` and `evdi` (DisplayLink driver) | Mirror, region and teleprompter use `wl-mirror` and `slurp`. |
 | Stream Deck | `hidapi`, `libudev` (both ship with Omarchy), a Stream Deck USB device, `polkit` (`pkexec`) for the udev rule | The daemon `gato-deck` is installed by `setup.sh`. |
 | Stream Deck rendering | `fontconfig` (`fc-match`) and a Nerd Font | Without a Nerd Font, glyph icons and text are not drawn. |
-| Stream Deck blocks | `pipewire` (`pw-dump`, for volume and mute keys), `libsecret` (`secret-tool`) for `gato secret` and `secret:` inputs, `git` for `gato add`, `gh` (GitHub CLI, signed in) for the `github-ci` block, `playerctl` for `media-control`, `curl` for `http` sources | Each is needed only by the feature it names. |
+| Stream Deck blocks | `pipewire` (`pw-dump`) and `wireplumber` (`wpctl`) for the volume, mute, `audio-output` and `sound` blocks, `libsecret` (`secret-tool`) for `gato secret` and `secret:` inputs, `git` for `gato add`, `gh` (GitHub CLI, signed in) for the `github-ci` block, `playerctl` for `media-control`, `curl` for `http` sources | Each is needed only by the feature it names. |
 | Building the daemon (only if no release matches) | `cargo` and `rustc` (Arch `rust` package), `hidapi` | `setup.sh` skips a `cargo` that does not run. |
 
 Install the missing Arch packages with `pacman -S <package>`. Nothing needs Node, Python packages or Elgato software;
@@ -267,7 +267,7 @@ something is not working, an agent runs `gato doctor --json` first (see Troubles
 
 Registry blocks (`gato add <name>`): `clock`, `github-ci`, `mic-toggle`, `now-playing`, `volume`, `launch` (focus an
 app or start it), `open-url`, `media-control` (play/pause, next, previous; also a dial), `audio-output` (shows the
-output and cycles to the next one), `sound` (play a file; hold stops it) and `screenshot` (Omarchy screenshot).
+output and cycles to the next one), `sound` (play a file until it ends; hold stops it) and `screenshot` (Omarchy screenshot).
 
 ## Settings and files
 

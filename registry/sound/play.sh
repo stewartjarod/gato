@@ -3,9 +3,12 @@
 # GATO_INPUT_FILE. It must resolve (symlinks followed) to a regular file inside $HOME or
 # $XDG_RUNTIME_DIR, outside the private folders, the same scope the daemon applies to `file` sources.
 # The player runs in the background (a key's action has a 10 s deadline) and its pid is kept so a
-# hold can stop it.
+# hold can stop it. GATO_INPUT_TARGET (optional) is a sink id or node name of [A-Za-z0-9._:-],
+# never starting with "-", passed as --target=<value>. A sound plays until it ends; hold stops it.
 [ "$1" = act ] || exit 0
-pidfile=${XDG_RUNTIME_DIR:-/tmp}/gato-sound-$(id -u).pid
+# One pid file per configured file, so one key never stops another key's sound.
+key=$(printf '%s' "${GATO_INPUT_FILE-}" | cksum | cut -d' ' -f1)
+pidfile=${XDG_RUNTIME_DIR:-/tmp}/gato-sound-$(id -u)-$key.pid
 stop() {
   pid=$(cat "$pidfile" 2>/dev/null)
   case $pid in '' | *[!0-9]*) ;; *)
@@ -35,7 +38,16 @@ for bad in "$home/.ssh" "$home/.gnupg" "$home/.local/share/keyrings" "$home/.pas
   b=$(readlink -m -- "$bad")
   case $real in "$b" | "$b"/*) echo "sound: private folder" >&2; exit 2 ;; esac
 done
+target=${GATO_INPUT_TARGET-}
+case $target in
+  '') ;;
+  -* | *[!A-Za-z0-9._:-]*) echo "sound: bad target" >&2; exit 2 ;;
+esac
 stop
-setsid pw-play -- "$real" </dev/null >/dev/null 2>&1 &
+if [ -n "$target" ]; then
+  setsid pw-play "--target=$target" -- "$real" </dev/null >/dev/null 2>&1 &
+else
+  setsid pw-play -- "$real" </dev/null >/dev/null 2>&1 &
+fi
 echo $! > "$pidfile"
 exit 0

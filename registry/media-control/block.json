@@ -12,15 +12,21 @@
       "values": [
         "play-pause",
         "next",
-        "previous"
+        "previous",
+        "stop"
       ],
       "default": "play-pause",
       "description": "what a press does; a dial turn is always next or previous"
+    },
+    "player": {
+      "type": "string",
+      "default": "active",
+      "description": "active, or a player name such as spotify (letters, digits, . _ -)"
     }
   },
   "state": {
     "use": "mpris",
-    "player": "active"
+    "player": "{input.player}"
   },
   "render": {
     "icon": {
@@ -32,6 +38,10 @@
         {
           "if": "input.action == 'previous'",
           "then": "glyph:󰒮"
+        },
+        {
+          "if": "input.action == 'stop'",
+          "then": "glyph:󰓛"
         },
         {
           "if": "state.status == 'Playing'",
@@ -52,16 +62,13 @@
   },
   "on": {
     "press": {
-      "type": "command",
-      "run": "playerctl {input.action}"
+      "type": "block"
     },
     "cw": {
-      "type": "command",
-      "run": "playerctl next"
+      "type": "block"
     },
     "ccw": {
-      "type": "command",
-      "run": "playerctl previous"
+      "type": "block"
     }
   },
   "tags": [
@@ -72,5 +79,6 @@
   ],
   "requires": [
     "playerctl"
-  ]
+  ],
+  "act": "./media.sh"
 }
