@@ -1,9 +1,12 @@
-//! Cover art for `mpris`, always handed to the renderer as a file in the art cache
-//! (`~/.cache/gato/art`, folder 0700, files 0600), never as the player's own path:
+//! Cover art for `mpris`, and key icons from `url:` ([`UrlIcons`]), always handed to the
+//! renderer as a file in the art cache (`~/.cache/gato/art`, folder 0700, files 0600), never as
+//! the player's own path:
 //!
-//! - `https://` art from any public host (art only: the URL is chosen by the player, not the
-//!   block) is downloaded once with the http client rules otherwise: `-q`, `--proto =https`, no
-//!   redirects, 5 s timeout. Plain http, literal loopback/private/link-local IPs, dotless names
+//! - `https://` images from any public host are downloaded once. For cover art the URL is
+//!   chosen by the player; for a `url:` icon it is chosen by the block (or typed in deck.json)
+//!   and may carry the block's inputs or state, so a block can reach any public https host this
+//!   way, never the machine or the LAN. Either way it is downloaded with the http client rules
+//!   otherwise: `-q`, `--proto =https`, no redirects, 5 s timeout. Plain http, literal loopback/private/link-local IPs, dotless names
 //!   (`localhost`, LAN names), `*.localhost` and `*.local` are refused ([`art_url`]).
 //! - `file://` art from anywhere (players use `/tmp`) is copied in, if it opens with
 //!   `O_NOFOLLOW | O_NONBLOCK` and `fstat` says it is a regular file owned by us.

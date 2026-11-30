@@ -1931,9 +1931,19 @@ mod tests {
         );
         have.set(true);
         assert!(matches!(draw(&rc), Some(IconSrc::File { path, .. }) if path == cached));
-        // The same for a url: icon the user typed in deck.json for a block key.
+        // The same for a url: icon the user typed in deck.json for a block key (a fixed string).
         rc.deck_icon = true;
+        rc.render.insert(
+            "icon".into(),
+            crate::template::Slot::Fixed(serde_json::json!(
+                "url:https://img.example.org/typed.png|glyph:X"
+            )),
+        );
         assert!(matches!(draw(&rc), Some(IconSrc::File { .. })));
+        assert_eq!(
+            asked.borrow().last().unwrap(),
+            "https://img.example.org/typed.png"
+        );
         // The plain renderer never fetches: an uncached URL falls through.
         assert_eq!(
             block_icon(

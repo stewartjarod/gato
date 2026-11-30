@@ -326,8 +326,9 @@ Rules a block author must know:
 - **URL icons.** `url:<https url>` (templated) is shown only from the art cache and fetched under the cover-art rules
   above (https, public hosts only, 2 MiB, PNG/JPEG, at most 1024 x 1024, 5 s, no redirects), off the daemon thread: at
   most 4 downloads at once, one per URL, a failed URL retried after 5 minutes. Until it is cached, the next `|` candidate
-  shows. `deck.json` accepts `url:` (v2) only on a key that uses a block; a `url:` without a placeholder must start
-  `https://`.
+  shows. `deck.json` accepts `url:` (v2) only on a key that uses a block, as a fixed `https://` address (a `deck.json`
+  icon is never templated; placeholders work in a block's `render.icon`). Unlike cover art, the URL is chosen by the
+  block (and may carry its inputs or state), still only to public https hosts.
 - **Icons.** Every icon file is opened with `O_NONBLOCK` and must be a regular file (`fstat`), so a FIFO is skipped, never
   waited on. Decoding is capped at 2048 x 2048 pixels and 64 MiB of memory; an SVG file at 4 MiB. A `file:` path that a
   block provides (fixed in `render` or templated from state, e.g. `file:{state.art}`) must be in the art cache or pass the

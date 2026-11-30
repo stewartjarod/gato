@@ -69,7 +69,8 @@ A slot is a fixed value, a template, or a `when` list:
   order. A `url:` icon follows the cover-art rules: `https` from a public host only (no loopback, private, link-local or
   `.local` addresses), at most 2 MiB, PNG or JPEG, at most 1024 × 1024 px, 5 s, no redirects. It is fetched in the
   background; until it is in the cache (or when it fails, retried after 5 minutes) the next candidate shows. In `deck.json`,
-  `url:` works only on a key that uses a block. A block's
+  `url:` works only on a key that uses a block and is a fixed `https://` address (deck.json icons are not templated;
+  placeholders work in a block's `render.icon`). A block's
   `file:` path must be in the cover-art cache or inside the file scope (`$HOME`/`$XDG_RUNTIME_DIR`, not private folders or
   other blocks). Icon files must be regular files; pictures larger than 2048 x 2048 are not drawn.
 - Actions: `command`, `page`, `hotkey`, `gato`, `toggle`, `sequence` (with `wait` steps), `back`, `block`.

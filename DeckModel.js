@@ -615,8 +615,8 @@ function blockUseError(value, v2, control) {
 }
 
 // `glyph:` and `file:` candidates; v2 adds `asset:` (a file in the key's block folder) and `url:` (an https image
-// through the art cache), so only a key that uses a block (`inBlock`) may name one. A `url:` without a placeholder
-// must be an https:// address. Mirrors check_icon in deck/src/config.rs.
+// through the art cache), so only a key that uses a block (`inBlock`) may name one. A deck.json icon is never
+// templated, so a `url:` must be an https:// address. Mirrors check_icon in deck/src/config.rs.
 function iconError(s, v2, inBlock) {
   if (typeof s !== "string") return "icon must be text"
   var parts = s.split("|")
@@ -628,7 +628,7 @@ function iconError(s, v2, inBlock) {
     if (url && inBlock !== true) return "url: icons only work in blocks"
     if (url) {
       var rest = c.slice(4).trim()
-      if (rest.indexOf("{") < 0 && rest.indexOf("https://") !== 0) return "url: icon '" + c + "' must be an https:// address"
+      if (rest.indexOf("https://") !== 0) return "url: icon '" + c + "' must be an https:// address"
     }
     if (!(c.indexOf("glyph:") === 0 || c.indexOf("file:") === 0 || asset || url)) {
       return "icon candidate '" + c + "' must start with " + (v2 === true ? "glyph:, file:, asset: or url:" : "glyph: or file:")

@@ -321,7 +321,8 @@ fn check_index(idx: &str) -> Result<u8, ()> {
 
 /// `glyph:` and `file:` candidates; v2 adds `asset:` (a file in the key's block folder) and
 /// `url:` (an https image through the art cache), so only a key that uses a block (`in_block`)
-/// may name one. A `url:` without a placeholder must be an `https://` address.
+/// may name one. A `deck.json` icon is a fixed string (never templated), so a `url:` must be an
+/// `https://` address.
 fn check_icon(spec: &str, v2: bool, in_block: bool) -> Result<(), String> {
     for candidate in spec.split('|') {
         let c = candidate.trim();
@@ -335,7 +336,7 @@ fn check_icon(spec: &str, v2: bool, in_block: bool) -> Result<(), String> {
         }
         if url {
             let rest = c["url:".len()..].trim();
-            if !rest.contains('{') && !rest.starts_with("https://") {
+            if !rest.starts_with("https://") {
                 return Err(format!("url: icon '{c}' must be an https:// address"));
             }
         }
