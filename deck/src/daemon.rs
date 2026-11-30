@@ -166,6 +166,10 @@ pub struct Options {
     /// The `PATH` `hyprctl` is found on for hotkeys sent to a window; `None` is the daemon's own
     /// `PATH` (tests pass a folder with a stub, so the real one is never run).
     pub hyprctl_path: Option<std::ffi::OsString>,
+    /// The `PATH` sources and actions run their programs from, which is also the only place
+    /// `secret-tool` is looked for; `None` is the daemon's own `PATH` with the system
+    /// `secret-tool` (tests put a fake `secret-tool` first, so the real keyring is never read).
+    pub path: Option<std::ffi::OsString>,
 }
 
 /// A running daemon. Dropping it does not stop the daemon; call [`Handle::stop`] or [`Handle::wait`].
@@ -213,7 +217,10 @@ pub fn spawn(opts: Options) -> io::Result<Handle> {
     let watcher = watch_config(&opts.config, tx.clone());
     let blocks_watcher = watch_blocks(&opts.blocks, tx.clone());
     let socket = opts.socket.clone();
-    let mut hub = SourceHub::new(tx.clone());
+    let mut hub = match opts.path {
+        Some(path) => SourceHub::with_path(tx.clone(), path),
+        None => SourceHub::new(tx.clone()),
+    };
     if let Some(r) = opts.resolver {
         hub.set_resolver(r);
     }

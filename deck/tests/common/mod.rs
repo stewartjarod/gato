@@ -212,6 +212,7 @@ pub fn start_daemon_full(
                 .with(|h| h.borrow_mut().take())
                 .unwrap_or_else(|| dir.join("no-hyprctl").into_os_string()),
         ),
+        path: PATH.with(|p| p.borrow_mut().take()),
     })
     .expect("daemon starts");
     (handle, socket, out.join(SERIAL), inputs)
@@ -240,6 +241,19 @@ thread_local! {
 #[allow(dead_code)]
 pub fn use_hyprctl(bin: &Path) {
     HYPRCTL.with(|h| *h.borrow_mut() = Some(bin.as_os_str().to_os_string()));
+}
+
+thread_local! {
+    /// The `PATH` (and `secret-tool` lookup) the next daemon this thread starts uses.
+    static PATH: std::cell::RefCell<Option<std::ffi::OsString>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Make the next daemon this test thread starts run programs from `path` and look `secret-tool`
+/// up only there (put a fake one first; never the real keyring).
+#[allow(dead_code)]
+pub fn use_path(path: std::ffi::OsString) {
+    PATH.with(|p| *p.borrow_mut() = Some(path));
 }
 
 thread_local! {

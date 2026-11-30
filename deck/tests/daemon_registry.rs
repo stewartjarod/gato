@@ -140,6 +140,11 @@ fn obs_registry_blocks_connect_without_a_password_and_follow_obs() {
 
 /// Answer every request with `body` (JSON, 200); each request's bytes go to the receiver.
 fn ha_server(body: &'static str) -> (u16, Receiver<String>) {
+    ha_server_posting(body, "200 OK")
+}
+
+/// [`ha_server`], answering a POST with `post_status` (and no body).
+fn ha_server_posting(body: &'static str, post_status: &'static str) -> (u16, Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (tx, rx) = channel();
@@ -158,11 +163,18 @@ fn ha_server(body: &'static str) -> (u16, Receiver<String>) {
                     }
                     got.extend_from_slice(&buf[..n]);
                 }
-                let _ = tx.send(String::from_utf8_lossy(&got).into_owned());
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
+                let req = String::from_utf8_lossy(&got).into_owned();
+                let head = if req.starts_with("POST") {
+                    format!(
+                        "HTTP/1.1 {post_status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                let _ = tx.send(req);
                 let _ = s.write_all(head.as_bytes());
             });
         }
@@ -221,5 +233,112 @@ fn home_assistant_polls_its_entity_and_a_press_toggles_it() {
     // The state is read again right after the press.
     let again = got.recv_timeout(Duration::from_secs(5)).expect("re-polled");
     assert!(again.starts_with("GET /api/states/light.desk "), "{again}");
+    handle.stop();
+}
+
+/// Every log line the daemon writes in this test binary.
+static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+struct Recorder;
+
+impl log::Log for Recorder {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+    fn log(&self, r: &log::Record) {
+        LOG.lock()
+            .unwrap()
+            .push(format!("{} {}", r.target(), r.args()));
+    }
+    fn flush(&self) {}
+}
+
+#[test]
+fn home_assistant_takes_its_token_from_the_keyring_into_the_header_only() {
+    let _ = log::set_logger(&Recorder);
+    log::set_max_level(log::LevelFilter::Trace);
+    let dir = temp_dir("reg-ha-secret");
+    // A fake secret-tool first on the daemon's PATH; the real keyring is never asked.
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let tool = bin.join("secret-tool");
+    std::fs::write(
+        &tool,
+        "#!/bin/sh\n[ \"$1 $2 $3\" = \"lookup gato ha\" ] && printf 'zq7-tok\\n'\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    use_path(format!("{}:/usr/bin:/bin", bin.display()).into());
+    let (port, got) = ha_server_posting(
+        r#"{"entity_id":"light.desk","state":"off","attributes":{"friendly_name":"Desk"}}"#,
+        "401 Unauthorized",
+    );
+    let blocks = blocks(&dir, &["home-assistant"]);
+    let with =
+        json!({"host": "127.0.0.1", "port": port, "token": "secret:ha", "entity": "light.desk"});
+    let config = deck(json!({"0": {"use": "home-assistant", "with": with}}));
+    let (handle, socket, out, _inputs) =
+        start_daemon_with_blocks(&dir, Kind::Original, Some(&config), &blocks);
+    let mut c = Client::connect(&socket);
+    c.expect("deck connected", deck_connected);
+    let poll = got
+        .recv_timeout(Duration::from_secs(8))
+        .expect("state polled");
+    assert!(
+        poll.contains("\r\nAuthorization: Bearer zq7-tok\r\n"),
+        "{poll}"
+    );
+    wait_until("keys drawn", || key_png(&out, 0).is_some());
+    press(&mut c, 0);
+    let req = loop {
+        let r = got
+            .recv_timeout(Duration::from_secs(8))
+            .expect("toggle sent");
+        if r.starts_with("POST") {
+            break r;
+        }
+    };
+    assert!(
+        req.contains("\r\nAuthorization: Bearer zq7-tok\r\n"),
+        "{req}"
+    );
+    assert!(
+        !req.split("\r\n\r\n").nth(1).unwrap_or("").contains("zq7"),
+        "{req}"
+    );
+    // The refusal is logged (host and status), and no log line carries the token.
+    wait_until("the 401 logged", || {
+        LOG.lock().unwrap().iter().any(|l| l.contains("status 401"))
+    });
+    handle.stop();
+    let log = LOG.lock().unwrap();
+    assert!(log.iter().all(|l| !l.contains("zq7")), "{log:?}");
+}
+
+#[test]
+fn webhook_posts_without_an_authorization_header_when_its_secret_is_empty() {
+    let dir = temp_dir("reg-hook");
+    let (port, got) = ha_server("{}");
+    let blocks = blocks(&dir, &["webhook"]);
+    let config = deck(json!({
+        "0": {"use": "webhook", "with": {"host": "127.0.0.1", "port": port, "path": "webhook/deck"}}
+    }));
+    let (handle, socket, out, _inputs) =
+        start_daemon_with_blocks(&dir, Kind::Original, Some(&config), &blocks);
+    let mut c = Client::connect(&socket);
+    c.expect("deck connected", deck_connected);
+    wait_until("keys drawn", || key_png(&out, 0).is_some());
+    press(&mut c, 0);
+    let req = got.recv_timeout(Duration::from_secs(8)).expect("posted");
+    assert!(req.starts_with("POST /webhook/deck HTTP/1.1\r\n"), "{req}");
+    assert!(
+        !req.to_ascii_lowercase().contains("\r\nauthorization:"),
+        "an empty secret sends no Authorization header: {req}"
+    );
+    assert!(
+        req.ends_with("\r\n\r\n{\"source\":\"gato\",\"event\":\"press\"}"),
+        "{req}"
+    );
     handle.stop();
 }

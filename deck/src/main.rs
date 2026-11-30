@@ -172,6 +172,7 @@ fn run() -> Result<ExitCode, String> {
         vars: paths::vars_path(),
         resolver: None,
         hyprctl_path: None,
+        path: None,
     };
     daemon::install_stop_signals();
     let handle = daemon::spawn(opts).map_err(|e| format!("cannot start: {e}"))?;
