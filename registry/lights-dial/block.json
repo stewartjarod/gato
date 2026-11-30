@@ -11,9 +11,25 @@
   },
   "render": {
     "title": "Lights",
-    "value": "{state.value|round}%",
+    "value": {
+      "when": [
+        {
+          "if": "state.value == null",
+          "then": "–"
+        }
+      ],
+      "else": "{state.value|round}%"
+    },
     "progress": "{state.value}",
-    "color": "accent"
+    "color": {
+      "when": [
+        {
+          "if": "state.value == null",
+          "then": "muted"
+        }
+      ],
+      "else": "accent"
+    }
   },
   "on": {
     "press": {

@@ -88,6 +88,14 @@
       ],
       "else": "glyph:󰛩"
     },
+    "value": {
+      "when": [
+        {
+          "if": "state.value == null",
+          "then": "–"
+        }
+      ]
+    },
     "color": {
       "when": [
         {

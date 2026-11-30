@@ -55,7 +55,7 @@
       "files": [
         {
           "path": "block.json",
-          "sha256": "0814b5011613f747ddbc5705c4eed73ccddc1d3e2c6683508261ea7f1338ac1f"
+          "sha256": "c6040130a08850c6270c8717ce9cf0f5ac0e22ad7d7c45539696d263ec94adaa"
         }
       ]
     },
@@ -168,7 +168,7 @@
       "files": [
         {
           "path": "block.json",
-          "sha256": "0d9447019d2e9e2f6002195bd5f20ee8e7eab2a35dacce4c2f1b82b066176afe"
+          "sha256": "41dbc17ad1dca425a00edc78a9c7f376244a0b2ff402cbc58cc2940c217bb54a"
         }
       ]
     },
@@ -195,7 +195,7 @@
       "files": [
         {
           "path": "block.json",
-          "sha256": "e84814d65b96b98b81ad4ee37fb16a971e79c73f9ec9490bc6a630ce453b2f14"
+          "sha256": "d94e23a59e6d245f844e69b6cba92be7d5bd41db63827f4e98175fe5652843d0"
         }
       ]
     },
