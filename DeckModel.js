@@ -223,13 +223,15 @@ function windowClassOk(c) {
   return /^[A-Za-z0-9._-]+$/.test(c) && c.length <= MAX_WINDOW_CLASS && !/^[-.]/.test(c) && c.indexOf("..") < 0
 }
 
-// A hotkey's `window` (check_action_in in deck/src/config.rs): {input.…} values only; a literal must be a class.
+// The keys a hotkey action may have (HOTKEY_KEYS in deck/src/config.rs).
+var HOTKEY_KEYS = ["type", "keys", "window"]
+
+// A hotkey's `window` in deck.json (check_action_in in deck/src/config.rs): written out, no placeholders
+// (a block's `window` may use {input.…} values, checked by the daemon); a literal must be a class.
 function hotkeyWindowError(w) {
   var atoms
   try { atoms = templateAtoms(w) } catch (e) { return "hotkey 'window': " + e.message }
-  var fields = atoms.filter(function (x) { return x.field === true })
-  if (fields.some(function (x) { return x.path.indexOf("input.") !== 0 })) return "hotkey 'window' may only use {input.…} values"
-  if (fields.length) return null
+  if (atoms.some(function (x) { return x.field === true })) return "hotkey 'window' in deck.json must be written out"
   return windowClassOk(w) ? null : WINDOW_CLASS
 }
 
@@ -549,6 +551,8 @@ function actionErrorIn(a, v2, seqDepth, step) {
     return null
   }
   if (a.type === "hotkey") {
+    var hkeys = Object.keys(a)
+    for (var h = 0; h < hkeys.length; h++) if (HOTKEY_KEYS.indexOf(hkeys[h]) < 0) return "hotkey: unknown key '" + hkeys[h] + "'"
     // `"window": null` counts as absent, as in the daemon.
     if (a.window != null && typeof a.window !== "string") return "hotkey 'window' must be text"
     inner = hotkeyKeysError(a.keys, v2)

@@ -1,5 +1,5 @@
 {
-  "about": "hotkey action verdicts (the optional 'window' class) shared by deck/src/config.rs (Action parsing + check_action) and DeckModel.js (actionError): expect null passes, otherwise the exact error",
+  "about": "hotkey action verdicts (the optional 'window' class, unknown keys) shared by deck/src/config.rs (Action parsing + check_action) and DeckModel.js (actionError): expect null passes, otherwise the exact error",
   "cases": [
     {
       "action": {
@@ -52,7 +52,7 @@
         "window": "{input.app}"
       },
       "v2": true,
-      "expect": null
+      "expect": "hotkey 'window' in deck.json must be written out"
     },
     {
       "action": {
@@ -61,7 +61,7 @@
         "window": "app-{input.name}"
       },
       "v2": true,
-      "expect": null
+      "expect": "hotkey 'window' in deck.json must be written out"
     },
     {
       "action": {
@@ -207,7 +207,7 @@
         "window": "{state.class}"
       },
       "v2": true,
-      "expect": "hotkey 'window' may only use {input.…} values"
+      "expect": "hotkey 'window' in deck.json must be written out"
     },
     {
       "action": {
@@ -252,7 +252,35 @@
         "window": "{state.x}"
       },
       "v2": true,
-      "expect": "hotkey 'window' may only use {input.…} values"
+      "expect": "hotkey 'window' in deck.json must be written out"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "windw": "discord"
+      },
+      "v2": true,
+      "expect": "hotkey: unknown key 'windw'"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "F5",
+        "run": "x"
+      },
+      "v2": false,
+      "expect": "hotkey: unknown key 'run'"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "F5",
+        "window": 5,
+        "extra": 1
+      },
+      "v2": true,
+      "expect": "hotkey: unknown key 'extra'"
     }
   ]
 }

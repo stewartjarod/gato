@@ -307,6 +307,8 @@ pub enum HttpBody {
     Text(String),
 }
 
+/// The keys a `hotkey` action may have.
+const HOTKEY_KEYS: &[&str] = &["type", "keys", "window"];
 /// The keys an `http` action may have.
 const HTTP_KEYS: &[&str] = &["type", "method", "url", "headers", "body"];
 /// Headers an `http` action may not set: they would change where or how the request is framed.
@@ -466,19 +468,25 @@ impl<'de> Deserialize<'de> for Action {
 }
 
 /// An action read by hand from `v`: a variable action (`set`, `add`, `toggle` with `var`),
-/// `http`, `obs`, or a hotkey whose `window` is not text (refused); `None` for any other.
+/// `http`, `obs`, or a refused hotkey (an unknown key, or a `window` that is not text); `None` for
+/// any other.
 fn hand_action(v: &Value) -> Option<Result<Action, String>> {
     let obj = v.as_object()?;
     match obj.get("type").and_then(Value::as_str) {
         Some("http") => return Some(http_action(obj)),
         Some("obs") => return Some(obs_action(obj)),
-        // `"window": null` counts as absent; the derived reader takes the rest.
-        Some("hotkey")
+        Some("hotkey") => {
+            if let Some(k) = obj.keys().find(|k| !HOTKEY_KEYS.contains(&k.as_str())) {
+                return Some(Err(format!("hotkey: unknown key '{k}'")));
+            }
+            // `"window": null` counts as absent; the derived reader takes the rest.
             if obj
                 .get("window")
-                .is_some_and(|w| !w.is_null() && !w.is_string()) =>
-        {
-            return Some(Err("hotkey 'window' must be text".into()))
+                .is_some_and(|w| !w.is_null() && !w.is_string())
+            {
+                return Some(Err("hotkey 'window' must be text".into()));
+            }
+            return None;
         }
         _ => {}
     }
@@ -815,6 +823,9 @@ fn check_action_in(
             needs_v2_field("hotkey 'window'")?;
             let paths = crate::template::placeholder_paths(window)
                 .map_err(|e| format!("hotkey 'window': {e}"))?;
+            if deck && !paths.is_empty() {
+                return Err("hotkey 'window' in deck.json must be written out".into());
+            }
             if paths.iter().any(|p| !p.starts_with("input.")) {
                 return Err("hotkey 'window' may only use {input.…} values".into());
             }
