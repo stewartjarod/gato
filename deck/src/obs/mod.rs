@@ -598,6 +598,8 @@ impl Conn {
             let mut g = self.inner.lock().unwrap();
             g.up = true;
             g.reason = None;
+            // A press that asked for a retry while connecting is answered.
+            g.retry_now = false;
             g.state = st.clone();
         }
         // Actions waiting for the connection go on.
@@ -1241,5 +1243,25 @@ mod tests {
         assert!(address("evil.local", 1, &r)
             .unwrap_err()
             .contains("outside your network"));
+    }
+    /// A press during the first connect asks for a retry; once connected that request is spent,
+    /// so a later drop still waits out its backoff.
+    #[test]
+    fn coming_up_clears_a_pending_retry() {
+        let conn = Conn {
+            key: Key {
+                host: "127.0.0.1".into(),
+                port: 4455,
+                password_sha: String::new(),
+            },
+            subs: Subscribers::default(),
+            inner: Mutex::new(Inner {
+                retry_now: true,
+                ..Inner::default()
+            }),
+            wake: Condvar::new(),
+        };
+        conn.set_up(&State::default());
+        assert!(!conn.inner.lock().unwrap().retry_now);
     }
 }
