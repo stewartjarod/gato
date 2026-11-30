@@ -114,10 +114,26 @@ fn every_new_block_installs_checks_and_describes_itself() {
         assert_eq!(v["installed"], true, "{name}");
         assert_eq!(v["source"], "registry", "{name}");
     }
+    // Each one on a key of a deck, with its required inputs, and the whole deck checks.
+    for (i, name) in NEW_BLOCKS.iter().chain(&["timer"]).enumerate() {
+        let key = i.to_string();
+        let mut args = vec!["set", &key, name, "--deck", "TEST0001", "--model", "Xl"];
+        let withs = with(name);
+        for w in &withs {
+            args.extend(["--with", w]);
+        }
+        let (code, out, err) = gato(&home, &args);
+        assert_eq!(code, 0, "{name}: {out}{err}");
+    }
     let (code, out, err) = gato(&home, &["check"]);
     assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("deck.json"), "{out}");
     for name in NEW_BLOCKS.iter().chain(&["timer"]) {
         assert!(out.contains(&format!("/{name}")), "{name} checked: {out}");
+    }
+    let shown = json_of(&gato(&home, &["show", "--json"]).1).to_string();
+    for name in NEW_BLOCKS {
+        assert!(shown.contains(name), "{name} on the deck: {shown}");
     }
     // Where each block can connect, as `gato info` tells the person before they add it.
     let info = |n: &str| json_of(&gato(&home, &["info", n, "--json"]).1);
