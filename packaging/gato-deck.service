@@ -1,0 +1,13 @@
+[Unit]
+Description=Gato Stream Deck daemon (gato-deck)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/gato-deck
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,111 @@
+#!/bin/sh
+# Ported from io.github.dominicboettger.prompter 0.9.3 (MIT, Dominic Boettger)
+# gato-prompter-fix packages|service|drm-env|wl-mirror
+# One Setup doctor fix for the Elgato Prompter. Gato's Prompter tab opens it in a floating terminal, so sudo
+# can prompt. Before it changes anything it prints exactly what it will do and asks `Continue? [y/N]` here in
+# the terminal: anything but y or yes (including no input) changes nothing. Reports through marker files in
+# ${XDG_RUNTIME_DIR:-/tmp} (read by the tab on Recheck):
+#   gato-prompter-fix.complete       the fix succeeded
+#   gato-prompter-fix.failed         the fix failed; holds its exit status
+# A declined fix writes neither marker.
+set -u
+id=${1:-}
+dir=$(cd "$(dirname "$0")/.." && pwd) || exit 1
+marker="${XDG_RUNTIME_DIR:-/tmp}/gato-prompter-fix"
+rm -f -- "$marker.complete" "$marker.failed"
+
+ENV_SRC="$dir/resources/prompter/50-omarchy-prompter-drm.sh"
+ENV_DST="$HOME/.config/uwsm/env.d/50-omarchy-prompter-drm.sh"
+
+# Asks y/N. Anything but y/yes is no.
+confirm() {
+  printf '%s [y/N] ' "$1"
+  ans=""
+  read -r ans || true
+  case "$ans" in y | Y | yes | YES | Yes) return 0 ;; *) return 1 ;; esac
+}
+
+# Ends the run without a marker: nothing changed.
+declined() {
+  echo "Nothing changed."
+  printf 'Press enter to close... '
+  read -r _ || true
+  exit 1
+}
+
+# Writes a marker without following a link that someone left at that name in a shared directory.
+mark() {
+  (set -C && printf '%s' "$2" > "$1") 2>/dev/null || echo "gato-prompter-fix: could not write $1" >&2
+}
+
+status=0
+case "$id" in
+  packages)
+    cat <<'MSG'
+This will install DisplayLink support for the Prompter's screen:
+  - linux-headers, from the Arch repositories (omarchy pkg add)
+  - evdi-dkms and displaylink, from the AUR (omarchy pkg aur add). AUR packages are built on this
+    machine from community recipes, and evdi-dkms builds a kernel module with DKMS.
+omarchy may ask for your password.
+MSG
+    confirm "Continue?" || declined
+    omarchy pkg add linux-headers && omarchy pkg aur add evdi-dkms displaylink || status=$? ;;
+  service)
+    cat <<'MSG'
+This will run, as root:
+  sudo systemctl enable --now displaylink.service
+which starts the DisplayLink service now and at every boot.
+MSG
+    confirm "Continue?" || declined
+    sudo systemctl enable --now displaylink.service || status=$? ;;
+  drm-env)
+    if [ -L "$ENV_DST" ]; then
+      echo "$ENV_DST is a symlink. Nothing was written: this fix never writes through a link."
+      echo "Remove or replace the link yourself if you want the snippet installed."
+      status=1
+    else
+    # aquamarine reads AQ_DRM_DEVICES once at compositor start: the snippet only takes effect after a new login.
+    echo "This will install a login snippet for Hyprland:"
+    echo "  from: $ENV_SRC"
+    echo "  to:   $ENV_DST"
+    echo "It sets AQ_DRM_DEVICES so Hyprland sees the DisplayLink screen. It takes effect after you log out"
+    echo "and back in. Its contents:"
+    sed 's/^/  | /' "$ENV_SRC"
+    if [ -e "$ENV_DST" ] && cmp -s "$ENV_SRC" "$ENV_DST"; then
+      echo
+      echo "$ENV_DST is already installed and identical: nothing to do."
+    elif [ -e "$ENV_DST" ]; then
+      echo
+      echo "$ENV_DST already exists and differs. The change would be:"
+      diff -u "$ENV_DST" "$ENV_SRC" | sed 's/^/  /'
+      confirm "Overwrite the existing file with Gato's copy?" || declined
+      cp -- "$ENV_SRC" "$ENV_DST" || status=$?
+      [ "$status" -ne 0 ] || { echo; echo 'Installed. Log out and back in so Hyprland picks up AQ_DRM_DEVICES.'; }
+    else
+      confirm "Continue?" || declined
+      mkdir -p -- "$HOME/.config/uwsm/env.d" &&
+        cp -n -- "$ENV_SRC" "$ENV_DST" &&
+        echo && echo 'Installed. Log out and back in so Hyprland picks up AQ_DRM_DEVICES.' || status=$?
+    fi
+    fi ;;
+  wl-mirror)
+    cat <<'MSG'
+This will install wl-mirror from the Arch repositories (omarchy pkg add wl-mirror). The Prompter's
+mirror modes use it.
+MSG
+    confirm "Continue?" || declined
+    omarchy pkg add wl-mirror || status=$? ;;
+  *)
+    echo "usage: gato-prompter-fix packages|service|drm-env|wl-mirror" >&2
+    exit 2 ;;
+esac
+
+if [ "$status" -eq 0 ]; then
+  mark "$marker.complete" ""
+else
+  mark "$marker.failed" "$status
+"
+fi
+printf 'Press enter to close... '
+read -r _ || true
+exit "$status"

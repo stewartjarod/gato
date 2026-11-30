@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "decks": {
+    "FAKE0001": {
+      "pages": [
+        {
+          "name": "P",
+          "dials": {
+            "0": {
+              "on": {
+                "hold": {
+                  "type": "back"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "_expect": "on 'hold' is not an input of a dial (use cw, ccw, press, release)"
+}

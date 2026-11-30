@@ -1,0 +1,13 @@
+{
+  // Extend the Quickshell Omarchy menu with JSONC (synthetic copy for tests/setup.test.js).
+  // A panel row from another plugin (not Gato's, so it stays byte-identical).
+  "example-panel": {"icon":"󰍹","label":"Example Panel","action":"omarchy-shell shell toggle example.panel"},
+  // A picker under Trigger (script: ~/.local/bin/example-picker).
+  "trigger.example-picker": {"icon":"󰓃","label":"Example Picker","description":"Pick one of several things","aliases":["example","pick"],"action":"$HOME/.local/bin/example-picker output"},
+  // Elgato gear (Key Lights + Prompter plugins), under Trigger next to Capture / Reminder.
+  "trigger.elgato": {"icon":"󰌵","label":"Elgato","aliases":["elgato","lights","keylight","prompter"]},
+  "trigger.elgato.lights-toggle": {"icon":"󰌵","label":"Lights On/Off","action":"omarchy-shell io.github.milofax.keylights toggleAll"},
+  "trigger.elgato.lights-panel": {"icon":"󰌵","label":"Lights Panel","action":"omarchy-shell io.github.milofax.keylights toggle"},
+  "trigger.elgato.prompter-off": {"icon":"󰍷","label":"Prompter Off","action":"omarchy-shell prompter off; $HOME/.local/bin/screen-off-legacy off"},
+  // "example-tui": {"icon":"","label":"Example TUI","action":"omarchy-launch-or-focus-tui \"sh -c 'echo hello; read -r _'\""},
+}

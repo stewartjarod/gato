@@ -1,0 +1,514 @@
+#!/usr/bin/env bash
+# Ported from io.github.milofax.keylights 1.4.4 (MIT, Milofax)
+#
+# Key Light helper for Gato. It talks to lights over local HTTP and runs the Wi-Fi setup flow.
+# mDNS discovery is done by LightsService (avahi-browse) and parsed in LightsModel.js; names and order
+# live in ~/.config/omarchy/gato/lights.json. This helper keeps no state and writes nothing.
+#
+# Usage:
+#   gato-keylight probe TARGETS_JSON
+#       TARGETS_JSON: [{"discoveryId","address","port","quick"?}] (quick: one short attempt) from mDNS. Prints
+#       {"devices":[{id,discoveryId,address,port,product,reachable,on,brightness,temperature}],
+#        "setupSupported":bool,"setupAvailable":bool}. Read only (GET).
+#   gato-keylight control ACTION VALUE TARGETS_JSON
+#       ACTION: on|off|toggle|brightness|temperature. VALUE: 1-100 (brightness), 2900-7000 (kelvin),
+#       "-" when none. TARGETS_JSON: [{"id","discoveryId","name","address","port"}]. Prints
+#       {"results":[{id,discoveryId,name,address,port,reachable,ok,on,brightness,temperature}],"failures":N}.
+#       Exit 0 only when every target answered.
+#   gato-keylight setup
+#       Wi-Fi setup for a factory-reset light (nmcli + zenity). Restores the previous network afterwards.
+set -uo pipefail
+
+readonly API_PATH="/elgato/lights"
+readonly INFO_PATH="/elgato/accessory-info"
+readonly MAX_PARALLEL=8
+readonly SETUP_AP_ADDRESS="192.168.62.1"
+readonly SETUP_AP_PORT=9123
+
+usage() {
+  cat <<'USAGE'
+Usage:
+  gato-keylight probe TARGETS_JSON
+  gato-keylight control ACTION VALUE TARGETS_JSON
+  gato-keylight setup
+USAGE
+}
+
+require_runtime() {
+  local command_name
+  for command_name in curl jq; do
+    command -v "$command_name" >/dev/null || {
+      printf 'Required command not found: %s\n' "$command_name" >&2
+      return 3
+    }
+  done
+}
+
+valid_ipv4() {
+  local address="$1" octet first second
+  local -a octets
+
+  [[ "$address" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || return 1
+  IFS=. read -r -a octets <<<"$address"
+  for octet in "${octets[@]}"; do
+    [[ "$octet" =~ ^[0-9]+$ ]] && (( 10#$octet <= 255 )) || return 1
+  done
+
+  first=$((10#${octets[0]}))
+  second=$((10#${octets[1]}))
+  case "$first" in
+    10) return 0 ;;
+    172) (( second >= 16 && second <= 31 )) ;;
+    192) (( second == 168 )) ;;
+    169) (( second == 254 )) ;;
+    *) return 1 ;;
+  esac
+}
+
+valid_port() {
+  [[ "$1" =~ ^[0-9]+$ ]] && (( 10#$1 >= 1 && 10#$1 <= 65535 ))
+}
+
+valid_discovery_id() {
+  [[ "$1" =~ ^[[:alnum:]][[:alnum:]_.:-]{0,127}$ ]]
+}
+
+validate_action() {
+  local action="$1" value="${2:-}"
+
+  case "$action" in
+    on|off|toggle)
+      [[ -z "$value" ]] || return 2
+      ;;
+    brightness)
+      [[ "$value" =~ ^[0-9]+$ ]] && (( 10#$value >= 1 && 10#$value <= 100 )) || return 2
+      ;;
+    temperature)
+      [[ "$value" =~ ^[0-9]+$ ]] && (( 10#$value >= 2900 && 10#$value <= 7000 )) || return 2
+      ;;
+    *) return 2 ;;
+  esac
+}
+
+validate_probe_targets() {
+  jq -e '
+    type == "array" and length <= 100 and all(.[];
+      (.discoveryId | type) == "string" and (.discoveryId | test("^[[:alnum:]][[:alnum:]_.:-]{0,127}$")) and
+      (.address | type) == "string" and (.port | type) == "number" and
+      ((.quick // false) | type) == "boolean"
+    )
+  ' <<<"$1" >/dev/null || return 2
+
+  local address port
+  while IFS=$'\t' read -r address port; do
+    valid_ipv4 "$address" && valid_port "$port" || return 2
+  done < <(jq -r '.[] | [.address, (.port | tostring)] | @tsv' <<<"$1")
+}
+
+validate_control_targets() {
+  jq -e '
+    type == "array" and length > 0 and length <= 100 and all(.[];
+      (.id | type) == "string" and (.id | length) > 0 and
+      (.discoveryId | type) == "string" and (.discoveryId | length) > 0 and
+      (.name | type) == "string" and
+      (.address | type) == "string" and
+      (.port | type) == "number" and (.port | floor) == .port
+    )
+  ' <<<"$1" >/dev/null || return 2
+
+  local address port
+  while IFS=$'\t' read -r address port; do
+    valid_ipv4 "$address" && valid_port "$port" || return 2
+  done < <(jq -r '.[] | [.address, (.port | tostring)] | @tsv' <<<"$1")
+}
+
+# request_path PROFILE METHOD ADDRESS PORT PATH [PAYLOAD]: one bounded HTTP request, body on stdout.
+# Every request has a connect timeout and a total timeout. Proxies are never used.
+request_path() (
+  local profile="$1" method="$2" address="$3" port="$4" path="$5" payload="${6:-}"
+  local response_file curl_status=1 attempt attempt_limit=1
+  local -a args=(
+    --disable
+    --fail --silent --show-error
+    --max-filesize 65536
+    --noproxy '*'
+  )
+
+  case "$profile" in
+    robust)
+      args+=(
+        --connect-timeout 0.75 --max-time 1.5
+        --retry 4 --retry-delay 0 --retry-max-time 6 --retry-all-errors
+      )
+      ;;
+    quick)
+      args+=(
+        --connect-timeout 0.75 --max-time 1.5
+        --retry 0
+      )
+      ;;
+    control)
+      args+=(
+        --connect-timeout 0.75 --max-time 1
+        --retry 0
+      )
+      attempt_limit=2
+      ;;
+    *)
+      printf 'Unknown request profile: %s\n' "$profile" >&2
+      return 2
+      ;;
+  esac
+  args+=(--request "$method")
+
+  valid_ipv4 "$address" && valid_port "$port" || return 2
+  if [[ -n "$payload" ]]; then
+    args+=(--header 'Content-Type: application/json' --data "$payload")
+  fi
+
+  response_file="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/gato-keylight-response.XXXXXX")" || return 1
+  trap 'rm -f -- "$response_file"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  for ((attempt = 1; attempt <= attempt_limit; attempt++)); do
+    if curl "${args[@]}" --output "$response_file" "http://${address}:${port}${path}"; then
+      cat -- "$response_file"
+      return
+    else
+      curl_status=$?
+    fi
+  done
+  return "$curl_status"
+)
+
+read_info() {
+  local profile="$1" address="$2" port="$3"
+  request_path "$profile" GET "$address" "$port" "$INFO_PATH" |
+    jq -ce '
+      select((.productName | type) == "string")
+      | select(.productName | startswith("Elgato "))
+      | select((.features | type) == "array" and (.features | index("lights")) != null)
+    '
+}
+
+read_state() {
+  local profile="$1" address="$2" port="$3"
+  request_path "$profile" GET "$address" "$port" "$API_PATH" | jq -ce '.lights[0]'
+}
+
+set_state() {
+  local profile="$1" address="$2" port="$3" payload="$4"
+  request_path "$profile" PUT "$address" "$port" "$API_PATH" \
+    "$(jq -cn --argjson light "$payload" '{numberOfLights: 1, lights: [$light]}')" |
+    jq -ce '.lights[0]'
+}
+
+perform_action() {
+  local profile="$1" address="$2" port="$3" action="$4" value="${5:-}"
+  local current payload mired
+
+  case "$action" in
+    on|off)
+      [[ "$action" == on ]] && payload='{"on":1}' || payload='{"on":0}'
+      set_state "$profile" "$address" "$port" "$payload"
+      ;;
+    toggle)
+      current="$(read_state "$profile" "$address" "$port")" || return 1
+      [[ "$(jq -r '.on' <<<"$current")" == 1 ]] && payload='{"on":0}' || payload='{"on":1}'
+      set_state "$profile" "$address" "$port" "$payload"
+      ;;
+    brightness)
+      payload="$(jq -cn --argjson brightness "$((10#$value))" '{brightness:$brightness}')"
+      set_state "$profile" "$address" "$port" "$payload"
+      ;;
+    temperature)
+      # Kelvin in, mired out. The light accepts 143-344 mired (about 6993 K down to 2907 K).
+      mired=$(((1000000 + 10#$value / 2) / 10#$value))
+      (( mired > 344 )) && mired=344
+      (( mired < 143 )) && mired=143
+      payload="$(jq -cn --argjson temperature "$mired" '{temperature:$temperature}')"
+      set_state "$profile" "$address" "$port" "$payload"
+      ;;
+  esac
+}
+
+# probe_one DISCOVERY_ID ADDRESS PORT: one device as JSON on stdout (read only).
+probe_one() {
+  local discovery_id="$1" address="$2" port="$3" profile="${4:-robust}"
+  local info state id="" product=""
+
+  if info="$(read_info "$profile" "$address" "$port" 2>/dev/null)"; then
+    id="$(jq -r '.serialNumber // empty' <<<"$info")"
+    product="$(jq -r '.productName // empty' <<<"$info")"
+  fi
+  [[ -n "$id" ]] || id="$discovery_id"
+
+  if state="$(read_state "$profile" "$address" "$port" 2>/dev/null)"; then
+    jq -cn \
+      --arg id "$id" --arg discoveryId "$discovery_id" --arg address "$address" \
+      --argjson port "$port" --arg product "$product" --argjson state "$state" \
+      '{id:$id, discoveryId:$discoveryId, address:$address, port:$port, product:$product,
+        reachable:true, on:($state.on == 1), brightness:$state.brightness, temperature:$state.temperature}'
+    return
+  fi
+
+  jq -cn \
+    --arg id "$id" --arg discoveryId "$discovery_id" --arg address "$address" \
+    --argjson port "$port" --arg product "$product" \
+    '{id:$id, discoveryId:$discoveryId, address:$address, port:$port, product:$product,
+      reachable:false, on:false, brightness:-1, temperature:-1}'
+}
+
+setup_supported() {
+  command -v nmcli >/dev/null && command -v zenity >/dev/null && command -v xdg-open >/dev/null
+}
+
+setup_available() {
+  setup_supported || return 1
+  nmcli -t --escape no -f SSID device wifi list --rescan no 2>/dev/null |
+    grep -Eq '^Elgato (Key|Ring) Light([[:space:]]|$)'
+}
+
+cmd_probe() (
+  local targets="$1" work_dir index=0 pid_index devices='[]' supported=false setup=false
+  local discovery_id address port quick profile
+  local -a pids=() files=()
+
+  validate_probe_targets "$targets" || {
+    printf 'Invalid probe targets.\n' >&2
+    return 2
+  }
+  setup_supported && supported=true
+  setup_available && setup=true
+
+  work_dir="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/gato-keylight.XXXXXX")" || return 1
+  trap 'rm -rf -- "$work_dir"' EXIT
+  while IFS=$'\t' read -r discovery_id address port quick; do
+    index=$((index + 1))
+    profile=robust
+    [[ "$quick" == true ]] && profile=quick
+    probe_one "$discovery_id" "$address" "$port" "$profile" >"$work_dir/$index.json" &
+    pids+=("$!")
+    if (( ${#pids[@]} >= MAX_PARALLEL )); then
+      for pid_index in "${!pids[@]}"; do wait "${pids[$pid_index]}" || true; done
+      pids=()
+    fi
+  done < <(jq -r '.[] | [.discoveryId, .address, (.port | tostring), (.quick == true | tostring)] | @tsv' <<<"$targets")
+
+  for pid_index in "${!pids[@]}"; do wait "${pids[$pid_index]}" || true; done
+
+  if (( index > 0 )); then
+    devices="$(jq -sc '.' "$work_dir"/*.json)" || return 1
+  fi
+  jq -cn --argjson devices "$devices" --argjson supported "$supported" --argjson setup "$setup" \
+    '{devices:$devices, setupSupported:$supported, setupAvailable:$setup}'
+)
+
+# control_target ID DISCOVERY_ID NAME ADDRESS PORT ACTION VALUE: one light, result JSON on stdout.
+control_target() {
+  local id="$1" discovery_id="$2" name="$3" address="$4" port="$5" action="$6" value="$7"
+  local state
+
+  if state="$(perform_action control "$address" "$port" "$action" "$value" 2>/dev/null)"; then
+    jq -cn \
+      --arg id "$id" --arg discoveryId "$discovery_id" --arg name "$name" \
+      --arg address "$address" --argjson port "$port" --argjson state "$state" \
+      '{id:$id, discoveryId:$discoveryId, name:$name, address:$address, port:$port,
+        reachable:true, ok:true, on:($state.on == 1), brightness:$state.brightness, temperature:$state.temperature}'
+    return 0
+  fi
+
+  jq -cn \
+    --arg id "$id" --arg discoveryId "$discovery_id" --arg name "$name" \
+    --arg address "$address" --argjson port "$port" \
+    '{id:$id, discoveryId:$discoveryId, name:$name, address:$address, port:$port,
+      reachable:false, ok:false, error:"Device did not respond."}'
+  return 1
+}
+
+cmd_control() (
+  local action="$1" value="$2" targets="$3"
+  local work_dir index=0 pid_index failures=0 status=0 id discovery_id name address port
+  local -a pids=() files=()
+
+  [[ "$value" == '-' ]] && value=""
+  validate_action "$action" "$value" || {
+    printf 'Invalid action or value.\n' >&2
+    return 2
+  }
+  validate_control_targets "$targets" || {
+    printf 'Invalid control target data.\n' >&2
+    return 2
+  }
+
+  work_dir="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/gato-keylight.XXXXXX")" || return 1
+  trap 'rm -rf -- "$work_dir"' EXIT
+  while IFS=$'\t' read -r id discovery_id name address port; do
+    index=$((index + 1))
+    files+=("$work_dir/$index.json")
+    control_target "$id" "$discovery_id" "$name" "$address" "$port" "$action" "$value" >"$work_dir/$index.json" &
+    pids+=("$!")
+    if (( ${#pids[@]} >= MAX_PARALLEL )); then
+      for pid_index in "${!pids[@]}"; do
+        status=0
+        wait "${pids[$pid_index]}" || status=$?
+        (( status == 0 )) || failures=$((failures + 1))
+      done
+      pids=()
+    fi
+  done < <(jq -r '.[] | [.id, .discoveryId, .name, .address, (.port | tostring)] | @tsv' <<<"$targets")
+
+  for pid_index in "${!pids[@]}"; do
+    status=0
+    wait "${pids[$pid_index]}" || status=$?
+    (( status == 0 )) || failures=$((failures + 1))
+  done
+
+  jq -sc --argjson failures "$failures" '{results:., failures:$failures}' "${files[@]}" || return 1
+  (( failures == 0 ))
+)
+
+restore_network() {
+  local wifi_device="$1" previous_connection_uuid="$2"
+
+  if [[ -n "$previous_connection_uuid" && "$previous_connection_uuid" != '--' ]]; then
+    nmcli --wait 20 connection up uuid "$previous_connection_uuid" ifname "$wifi_device" >/dev/null 2>&1
+  else
+    nmcli --wait 10 device disconnect "$wifi_device" >/dev/null 2>&1
+  fi
+}
+
+setup_flow() (
+  local wifi_device="" networks="" selected="" previous_connection_uuid="" profiles_before=""
+  local light_connection_uuid="" profile_uuid="" profile_ssid="" connect_status=0
+  local restore_needed=false temporary_profile=false
+
+  # shellcheck disable=SC2329
+  finish_setup() {
+    local status=$?
+    trap - EXIT HUP INT TERM
+    if [[ "$restore_needed" == true ]] && ! restore_network "$wifi_device" "$previous_connection_uuid"; then
+      zenity --error --title='Set up Key Lights' \
+        --text='The previous network connection could not be restored. Reconnect from the network menu.' || true
+      status=1
+    fi
+    if [[ "$temporary_profile" == true ]] &&
+        ! nmcli --wait 10 connection delete uuid "$light_connection_uuid" >/dev/null 2>&1; then
+      zenity --error --title='Set up Key Lights' \
+        --text='The temporary Elgato Wi-Fi profile could not be removed. Remove it from the network menu.' || true
+      status=1
+    fi
+    exit "$status"
+  }
+  trap finish_setup EXIT
+  trap 'exit 130' HUP INT TERM
+
+  setup_supported || {
+    zenity --error --title='Set up Key Lights' \
+      --text='NetworkManager, Zenity, and a browser are required for setup.' 2>/dev/null || true
+    return 1
+  }
+
+  wifi_device="$(nmcli -t -f DEVICE,TYPE device status | awk -F: '$2 == "wifi" { print $1; exit }')"
+  if [[ -z "$wifi_device" ]]; then
+    zenity --error --title='Set up Key Lights' --text='No Wi-Fi adapter was found.'
+    return 1
+  fi
+
+  nmcli device wifi rescan ifname "$wifi_device" >/dev/null 2>&1 || true
+  networks="$(
+    nmcli -t --escape no -f SSID,SIGNAL device wifi list ifname "$wifi_device" --rescan yes |
+      awk -F: '$1 ~ /^Elgato (Key|Ring) Light([[:space:]]|$)/ { print $1 "\t" $2 }' |
+      sort -u |
+      awk -F '\t' '{ print $1; print $2 }'
+  )"
+
+  if [[ -z "$networks" ]]; then
+    zenity --info --title='Set up Key Lights' --width=460 \
+      --text='No unconfigured Elgato light was found.\n\nHold RESET for at least 10 seconds until the light flashes three times. Wait a moment, then run “Set up” again.'
+    return 0
+  fi
+
+  selected="$(
+    printf '%s\n' "$networks" |
+      zenity --list --title='Set up Key Lights' --width=460 --height=300 \
+        --text='Choose the flashing light to set up' \
+        --column='Elgato Wi-Fi' --column='Signal' --print-column=1
+  )" || return 0
+  [[ "$selected" =~ ^Elgato\ (Key|Ring)\ Light\ [[:alnum:]_-]+(\ [[:alnum:]_-]+)*$ ]] || return 1
+
+  previous_connection_uuid="$(nmcli -g GENERAL.CON-UUID device show "$wifi_device" 2>/dev/null || true)"
+  profiles_before="$(nmcli -t -f UUID connection show 2>/dev/null || true)"
+  restore_needed=true
+  nmcli --wait 20 device wifi connect "$selected" ifname "$wifi_device" >/dev/null || connect_status=$?
+
+  light_connection_uuid="$(nmcli -g GENERAL.CON-UUID device show "$wifi_device" 2>/dev/null || true)"
+  if [[ -z "$light_connection_uuid" || "$light_connection_uuid" == '--' ]] ||
+      grep -Fxq "$light_connection_uuid" <<<"$profiles_before"; then
+    while IFS= read -r profile_uuid; do
+      [[ -n "$profile_uuid" ]] || continue
+      grep -Fxq "$profile_uuid" <<<"$profiles_before" && continue
+      profile_ssid="$(nmcli -g 802-11-wireless.ssid connection show uuid "$profile_uuid" 2>/dev/null || true)"
+      [[ "$profile_ssid" == "$selected" ]] || continue
+      light_connection_uuid="$profile_uuid"
+      break
+    done < <(nmcli -t -f UUID connection show 2>/dev/null || true)
+  fi
+  if [[ -n "$light_connection_uuid" && "$light_connection_uuid" != '--' ]] &&
+      ! grep -Fxq "$light_connection_uuid" <<<"$profiles_before"; then
+    temporary_profile=true
+  fi
+
+  if (( connect_status != 0 )); then
+    zenity --error --title='Set up Key Lights' --text='Could not connect directly to the light.'
+    return 1
+  fi
+
+  if ! read_info robust "$SETUP_AP_ADDRESS" "$SETUP_AP_PORT" >/dev/null 2>&1 ||
+      ! read_state robust "$SETUP_AP_ADDRESS" "$SETUP_AP_PORT" >/dev/null 2>&1; then
+    zenity --error --title='Set up Key Lights' \
+      --text='The selected Wi-Fi network did not expose a compatible Elgato light. No credentials were entered.'
+    return 1
+  fi
+
+  zenity --question --title='Set up Key Lights' --width=520 \
+    --text='The light provides its setup page over local, unencrypted HTTP. Continue only if the physical light you reset is flashing and the selected Wi-Fi name matches it.' \
+    --ok-label='Open setup page' --cancel-label='Cancel' || return 0
+
+  xdg-open "http://${SETUP_AP_ADDRESS}:${SETUP_AP_PORT}/" >/dev/null 2>&1 &
+  zenity --info --title='Set up Key Lights' --width=520 \
+    --text='Enter the destination Wi-Fi name, password, and security mode on the Elgato page. Click Connect there, then click OK here.'
+
+  notify-send --app-name='Key Lights' 'Key Lights' \
+    'Setup complete. Discovery may take up to 60 seconds.' 2>/dev/null || true
+)
+
+main() {
+  case "${1:-}" in
+    probe)
+      (( $# == 2 )) || { usage >&2; return 2; }
+      require_runtime || return $?
+      cmd_probe "$2"
+      ;;
+    control)
+      (( $# == 4 )) || { printf 'Invalid control request.\n' >&2; return 2; }
+      require_runtime || return $?
+      cmd_control "$2" "$3" "$4"
+      ;;
+    setup)
+      (( $# == 1 )) || { usage >&2; return 2; }
+      setup_flow
+      ;;
+    -h|--help|help)
+      usage
+      ;;
+    *)
+      usage >&2
+      return 2
+      ;;
+  esac
+}
+
+main "$@"

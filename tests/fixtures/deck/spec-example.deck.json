@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "decks": {
+    "AAAA0001": {
+      "name": "Desk",
+      "brightness": 70,
+      "sleepAfterMin": 10,
+      "pages": [
+        {
+          "name": "Home",
+          "keys": {
+            "0": {
+              "icon": "glyph:|file:~/x.png|file:~/x.gif",
+              "label": "Lights",
+              "color": null,
+              "action": {"type": "gato", "method": "lightsToggle"},
+              "stateFrom": "lights.on",
+              "source": null
+            }
+          },
+          "dials": {
+            "0": {
+              "label": "Bright",
+              "cw": {"type": "gato", "method": "lightsBrighter"},
+              "ccw": {"type": "gato", "method": "lightsDimmer"},
+              "press": {"type": "command", "run": "true"},
+              "valueFrom": "lights.brightness"
+            }
+          },
+          "strip": {
+            "0": {"label": "Bright", "valueFrom": "lights.brightness"}
+          },
+          "pedals": {
+            "0": {"press": {"type": "hotkey", "keys": "SUPER, Return"}, "release": null}
+          }
+        }
+      ]
+    }
+  }
+}

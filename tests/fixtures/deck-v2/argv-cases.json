@@ -1,0 +1,529 @@
+{
+ "_about": "argv-mode verdicts for v2 command.run, shared by deck/src/template.rs and tests/deck.test.js; expect is null (valid) or a substring of the error. Probe rows are the denylist bypasses from the 2026-11 review.",
+ "cases": [
+  {
+   "run": "notify-send {input.x}",
+   "expect": null
+  },
+  {
+   "run": "notify-send\t{input.x}",
+   "expect": null
+  },
+  {
+   "run": "notify-send 'Now: {input.x}'",
+   "expect": null
+  },
+  {
+   "run": "notify-send \"a \\\"b\\\" c\\\\d {input.x}\"",
+   "expect": null
+  },
+  {
+   "run": "notify-send \"a\\nb\" {input.x}",
+   "expect": null
+  },
+  {
+   "run": "notify-send \"$HOME\" {input.x}",
+   "expect": "'$' inside double quotes at position 13"
+  },
+  {
+   "run": "notify-send \"`id`\" {input.x}",
+   "expect": "'`' inside double quotes at position 13"
+  },
+  {
+   "run": "notify-send 'hi {input.x}",
+   "expect": "unterminated single quote at position 12"
+  },
+  {
+   "run": "notify-send \"hi {input.x}",
+   "expect": "unterminated double quote at position 12"
+  },
+  {
+   "run": "{input.tool} --x",
+   "expect": "a {…} value cannot choose the program"
+  },
+  {
+   "run": "./bin/{input.tool}",
+   "expect": "a {…} value cannot choose the program"
+  },
+  {
+   "run": "x{state.y} --flag",
+   "expect": "a {…} value cannot choose the program"
+  },
+  {
+   "run": "'' {input.x}",
+   "expect": "the program name can't be blank"
+  },
+  {
+   "run": "echo \\{input.x}",
+   "expect": null
+  },
+  {
+   "run": "echo {input.x} \\",
+   "expect": "trailing backslash at position 15"
+  },
+  {
+   "run": "echo {{x} {input.x}",
+   "expect": "'}' at position 8: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo '{{x}' {input.x}",
+   "expect": null
+  },
+  {
+   "run": "echo \\{{x} {input.x}",
+   "expect": "'}' at position 9: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo {input.x} a=b c%d @e +f ,g :h !i ^j",
+   "expect": null
+  },
+  {
+   "run": "echo {input.x}\necho hi",
+   "expect": "line break at position 14: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo {input.x} \\\necho hi",
+   "expect": "line break at position 16: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo 'a\nb' {input.x}",
+   "expect": "line break at position 7: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo {input.x} ~",
+   "expect": "'~' at position 15: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo {input.x} # note",
+   "expect": "'#' at position 15: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo {input.x} > out",
+   "expect": "'>' at position 15: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo {input.x} && true",
+   "expect": "'&' at position 15: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo {input.a|default:'x y'} {input.b}",
+   "expect": null
+  },
+  {
+   "run": "wpctl set-volume @DEFAULT_AUDIO_SINK@ {input.step}%+",
+   "expect": null
+  },
+  {
+   "run": "xdg-open https://github.com/{input.repo}/actions",
+   "expect": null
+  },
+  {
+   "run": "echo ${HOME} {input.x}",
+   "expect": "unknown placeholder '{HOME}' at position 6"
+  },
+  {
+   "run": "echo {input.x",
+   "expect": "unterminated '{' at position 5"
+  },
+  {
+   "run": "echo {{x} | wc -c",
+   "expect": null
+  },
+  {
+   "run": "awk '{{print $1}' /proc/loadavg",
+   "expect": null
+  },
+  {
+   "run": "notify-send {input.a} \"$(id)\"",
+   "expect": "'$' inside double quotes at position 23"
+  },
+  {
+   "run": "cat <<EOF\n{state.x}\nEOF",
+   "expect": "'<' at position 4: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo $(( {state.x} + 1 ))",
+   "expect": "'$' at position 5: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "(( {input.n} > 1 ))",
+   "expect": "'(' at position 0: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "[[ {input.n} -gt 1 ]]",
+   "expect": "'[' at position 0: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo {state.x}",
+   "expect": null
+  },
+  {
+   "run": "let {state.x}",
+   "expect": null
+  },
+  {
+   "run": "let n={state.x}",
+   "expect": null
+  },
+  {
+   "run": "let \"n=1\" {state.x}",
+   "expect": null
+  },
+  {
+   "run": "declare -i n={state.x}",
+   "expect": null
+  },
+  {
+   "run": "declare -i n; n={state.x}; echo $n",
+   "expect": "';' at position 12: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "typeset -i n={state.x}",
+   "expect": null
+  },
+  {
+   "run": "local -i n={state.x}",
+   "expect": null
+  },
+  {
+   "run": "printf -v {state.x} %s 1",
+   "expect": null
+  },
+  {
+   "run": "printf %d {state.x}",
+   "expect": null
+  },
+  {
+   "run": "read {state.x} <<< 1",
+   "expect": "'<' at position 15: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "read {state.x} < /dev/null",
+   "expect": "'<' at position 15: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo 1 | read {state.x}",
+   "expect": "'|' at position 7: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo 1 | (read {state.x})",
+   "expect": "'|' at position 7: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "test -v {state.x}",
+   "expect": null
+  },
+  {
+   "run": "[ -v {state.x} ]",
+   "expect": "'[' at position 0: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "[ {state.x} -eq 1 ]",
+   "expect": "'[' at position 0: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "test {state.x} -eq 1",
+   "expect": null
+  },
+  {
+   "run": "[ {state.x} -gt 1 ]",
+   "expect": "'[' at position 0: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "declare -a a; unset {state.x}",
+   "expect": "';' at position 12: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "a=(1); unset {state.x}",
+   "expect": "'(' at position 2: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "unset {state.x}",
+   "expect": null
+  },
+  {
+   "run": "declare {state.x}=1",
+   "expect": null
+  },
+  {
+   "run": "declare -a a; a[{state.x}]=1",
+   "expect": "';' at position 12: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "a[{state.x}]=1",
+   "expect": "'[' at position 1: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo ${{a[{state.x}]}",
+   "expect": "'$' at position 5: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "a=(1 2); echo ${{a[{state.x}]}",
+   "expect": "'(' at position 2: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "x=abc; echo ${{x:{state.x}}",
+   "expect": "';' at position 5: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "x=abc; echo ${{x:1:{state.x}}",
+   "expect": "';' at position 5: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo $[ {state.x} + 1 ]",
+   "expect": "'$' at position 5: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo $[{state.x}]",
+   "expect": "'$' at position 5: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "v={state.x}; echo $[v]",
+   "expect": "';' at position 11: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "v={state.x}; let v",
+   "expect": "';' at position 11: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "v={state.x}; let v+1",
+   "expect": "';' at position 11: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "v={state.x}; declare -i w=v",
+   "expect": "';' at position 11: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "v={state.x}; declare -i v; echo $v",
+   "expect": "';' at position 11: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "v={state.x}; test -v $v",
+   "expect": "';' at position 11: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "v={state.x}; printf -v $v x",
+   "expect": "';' at position 11: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "v={state.x}; # '\n(( v > 1 ))",
+   "expect": "';' at position 11: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "v={state.x}; # '\necho $((v))",
+   "expect": "';' at position 11: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "v={state.x}; # '\n[[ v -gt 1 ]]",
+   "expect": "';' at position 11: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "v={state.x}; # '\n[[ $v -gt 1 ]]",
+   "expect": "';' at position 11: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "v={state.x}; [ $v -eq 1 ]",
+   "expect": "';' at position 11: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo {state.x} $ (( 1 ))",
+   "expect": "'$' at position 15: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo $(\\\n( {state.x} + 1 ))",
+   "expect": "'$' at position 5: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "(\\\n( {input.n} > 1 ))",
+   "expect": "'(' at position 0: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "[\\\n[ {input.n} -gt 1 ]]",
+   "expect": "'[' at position 0: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "cat <\\\n<EOF\n{state.x}\nEOF",
+   "expect": "'<' at position 4: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "cat <\\\n<< {state.x}",
+   "expect": "'<' at position 4: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo $(echo $(( {state.x} )) )",
+   "expect": "'$' at position 5: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo $( (( {state.x} )) )",
+   "expect": "'$' at position 5: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "case {state.x} in *) echo ok;; esac",
+   "expect": "'*' at position 18: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "case 1 in {state.x}) echo ok;; esac",
+   "expect": "')' at position 19: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "for ((i={state.x};i<1;i++)); do :; done",
+   "expect": "'(' at position 4: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "for (( i={state.x};i<1;i++)); do :; done",
+   "expect": "'(' at position 4: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "x={state.x}; for i in 1; do (( x )); done",
+   "expect": "';' at position 11: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo {state.x} | xargs echo",
+   "expect": "'|' at position 15: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "expr {state.x} + 1",
+   "expect": null
+  },
+  {
+   "run": "awk -v x={state.x} 'BEGIN{{print x}}'",
+   "expect": null
+  },
+  {
+   "run": "echo \"$(( 1 ))\" {state.x}",
+   "expect": "'$' inside double quotes at position 6"
+  },
+  {
+   "run": "echo '((' {state.x}",
+   "expect": null
+  },
+  {
+   "run": "echo \\(\\( {state.x}",
+   "expect": null
+  },
+  {
+   "run": "v={state.x}; echo \\(\\(; let v",
+   "expect": "';' at position 11: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo {state.x}; : <<'X'\n'\nX\n(( 1 ))",
+   "expect": "';' at position 14: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "v={state.x} ; : <<'X'\n'\nX\n(( v ))",
+   "expect": "';' at position 12: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "echo ${{#{state.x}}",
+   "expect": "'$' at position 5: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "n=1; echo $((n)) ",
+   "expect": null
+  },
+  {
+   "run": "shift {state.x}",
+   "expect": null
+  },
+  {
+   "run": "exit {state.x}",
+   "expect": null
+  },
+  {
+   "run": "return {state.x}",
+   "expect": null
+  },
+  {
+   "run": "ulimit -t {state.x}",
+   "expect": null
+  },
+  {
+   "run": "kill -s {state.x} 0",
+   "expect": null
+  },
+  {
+   "run": "trap {state.x} EXIT",
+   "expect": null
+  },
+  {
+   "run": "wait {state.x}",
+   "expect": null
+  },
+  {
+   "run": "history -s {state.x}",
+   "expect": null
+  },
+  {
+   "run": "alias a={state.x}",
+   "expect": null
+  },
+  {
+   "run": "set -- {state.x}; (( $1 ))",
+   "expect": "';' at position 16: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "set -- {state.x}; let $1",
+   "expect": "';' at position 16: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "getopts a {state.x}",
+   "expect": null
+  },
+  {
+   "run": "mapfile -t {state.x} < /dev/null",
+   "expect": "'<' at position 21: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "readarray {state.x} < /dev/null",
+   "expect": "'<' at position 20: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "fc -l {state.x}",
+   "expect": null
+  },
+  {
+   "run": "caller {state.x}",
+   "expect": null
+  },
+  {
+   "run": "printf -v x %s {state.x}; let x",
+   "expect": "';' at position 24: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "seq {state.x}",
+   "expect": null
+  },
+  {
+   "run": ": # '\ncat <<EOF\n# '\n{state.x}\nEOF",
+   "expect": "'#' at position 2: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "f() {{ local -i n={state.x}; }}; f",
+   "expect": "'(' at position 1: commands that use {…} values run without a shell"
+  },
+  {
+   "run": "notify-send a\u0000b {input.x}",
+   "expect": "a NUL byte"
+  },
+  {
+   "run": "echo a\u0000b",
+   "expect": "a NUL byte"
+  },
+  {
+   "run": "\u0000 {input.x}",
+   "expect": "a NUL byte"
+  },
+  {
+   "run": "\" \" {input.x}",
+   "expect": "the program name can't be blank"
+  },
+  {
+   "run": "' \t' {input.x}",
+   "expect": "the program name can't be blank"
+  },
+  {
+   "run": "\\  {input.x}",
+   "expect": "the program name can't be blank"
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "decks": {
+    "FAKE0001": {
+      "pages": [
+        {
+          "name": "P",
+          "keys": {
+            "0": {
+              "action": {
+                "type": "toggle",
+                "if": "state.on",
+                "then": {
+                  "type": "command",
+                  "run": "echo $(( {state.n} + 1 ))"
+                },
+                "else": {
+                  "type": "back"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "_expect": "'$' at position 5: commands that use {…} values run without a shell"
+}

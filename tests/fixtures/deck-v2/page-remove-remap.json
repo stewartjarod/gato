@@ -1,0 +1,54 @@
+{
+  "cases": [
+    {
+      "name": "middle page removed: targets everywhere shift, the removed page's targets land on the page now in its place",
+      "remove": 1,
+      "pages": [
+        {
+          "name": "Home",
+          "keys": {
+            "0": { "action": { "type": "page", "to": 1 } },
+            "1": { "action": { "type": "page", "to": 3 }, "on": { "hold": { "type": "page", "to": 2 }, "double": { "type": "page", "to": "next" } } },
+            "2": { "action": { "type": "toggle", "if": "mic.muted", "then": { "type": "page", "to": 3 }, "else": { "type": "sequence", "steps": [{ "type": "command", "run": "true" }, { "type": "page", "to": 2 }, { "type": "page", "to": "prev" }] } } },
+            "3": { "action": { "type": "sequence", "steps": [{ "type": "toggle", "if": "x", "then": { "type": "page", "to": 1 } }] } }
+          },
+          "dials": { "0": { "cw": { "type": "page", "to": 2 }, "ccw": { "type": "page", "to": 0 }, "press": { "type": "page", "to": 3 } } },
+          "strip": { "0": { "action": { "type": "page", "to": 3 } } },
+          "pedals": { "0": { "press": { "type": "page", "to": 1 }, "release": { "type": "page", "to": 2 } } }
+        },
+        { "name": "Gone", "keys": { "0": { "action": { "type": "page", "to": 0 } } }, "dials": {}, "strip": {}, "pedals": {} },
+        { "name": "Third", "keys": { "0": { "action": { "type": "page", "to": 3 } } }, "dials": {}, "strip": {}, "pedals": {} },
+        { "name": "Fourth", "keys": {}, "dials": {}, "strip": {}, "pedals": {} }
+      ],
+      "expected": [
+        {
+          "name": "Home",
+          "keys": {
+            "0": { "action": { "type": "page", "to": 1 } },
+            "1": { "action": { "type": "page", "to": 2 }, "on": { "hold": { "type": "page", "to": 1 }, "double": { "type": "page", "to": "next" } } },
+            "2": { "action": { "type": "toggle", "if": "mic.muted", "then": { "type": "page", "to": 2 }, "else": { "type": "sequence", "steps": [{ "type": "command", "run": "true" }, { "type": "page", "to": 1 }, { "type": "page", "to": "prev" }] } } },
+            "3": { "action": { "type": "sequence", "steps": [{ "type": "toggle", "if": "x", "then": { "type": "page", "to": 1 } }] } }
+          },
+          "dials": { "0": { "cw": { "type": "page", "to": 1 }, "ccw": { "type": "page", "to": 0 }, "press": { "type": "page", "to": 2 } } },
+          "strip": { "0": { "action": { "type": "page", "to": 2 } } },
+          "pedals": { "0": { "press": { "type": "page", "to": 1 }, "release": { "type": "page", "to": 1 } } }
+        },
+        { "name": "Third", "keys": { "0": { "action": { "type": "page", "to": 2 } } }, "dials": {}, "strip": {}, "pedals": {} },
+        { "name": "Fourth", "keys": {}, "dials": {}, "strip": {}, "pedals": {} }
+      ]
+    },
+    {
+      "name": "last page removed: its targets, nested ones too, move to the page before",
+      "remove": 2,
+      "pages": [
+        { "name": "A", "keys": { "0": { "action": { "type": "page", "to": 2 }, "on": { "hold": { "type": "toggle", "if": "x", "then": { "type": "page", "to": 2 }, "else": { "type": "page", "to": 0 } } } } }, "dials": {}, "strip": {}, "pedals": {} },
+        { "name": "B", "keys": {}, "dials": {}, "strip": {}, "pedals": {} },
+        { "name": "C", "keys": {}, "dials": {}, "strip": {}, "pedals": {} }
+      ],
+      "expected": [
+        { "name": "A", "keys": { "0": { "action": { "type": "page", "to": 1 }, "on": { "hold": { "type": "toggle", "if": "x", "then": { "type": "page", "to": 1 }, "else": { "type": "page", "to": 0 } } } } }, "dials": {}, "strip": {}, "pedals": {} },
+        { "name": "B", "keys": {}, "dials": {}, "strip": {}, "pedals": {} }
+      ]
+    }
+  ]
+}

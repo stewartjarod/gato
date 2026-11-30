@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "name": "mic-toggle",
+  "description": "Microphone mute state; press toggles it.",
+  "controls": [
+    "key"
+  ],
+  "inputs": {
+    "target": {
+      "type": "string",
+      "default": "source",
+      "description": "source, or a PipeWire node name"
+    }
+  },
+  "state": {
+    "use": "pipewire",
+    "target": "{input.target}"
+  },
+  "render": {
+    "title": "Mic",
+    "icon": {
+      "when": [
+        {
+          "if": "state.muted",
+          "then": "glyph:󰍭"
+        }
+      ],
+      "else": "glyph:󰍬"
+    },
+    "value": "{state.volume}%",
+    "color": {
+      "when": [
+        {
+          "if": "state.muted",
+          "then": "urgent"
+        }
+      ],
+      "else": "background"
+    }
+  },
+  "on": {
+    "press": {
+      "type": "command",
+      "run": "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"
+    }
+  }
+}

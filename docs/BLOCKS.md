@@ -1,0 +1,343 @@
+# Writing Gato blocks
+
+A guide for agents (and people) who write blocks for the Gato Stream Deck daemon. The full contract is in
+`docs/SPEC.md` ("deck.json" and the block sections); the daemon is `deck/` (`gato-deck`). This file is the short
+version with one working example per behavior.
+
+## Layout
+
+```
+~/.config/omarchy/gato/blocks/<name>/        $XDG_CONFIG_HOME is honored; <name> is [a-z0-9-]+
+  block.json                                 required; "name" must equal the folder name
+  <script>                                   optional, executable, any language
+  assets/                                    optional images, used as "icon": "asset:assets/on.png"
+```
+
+The daemon watches the folder: a new or edited block shows up on the deck without a restart. A control uses a block from
+`deck.json` (schema `"version": 2`):
+
+```json
+"keys": { "5": { "use": "disk-free", "with": { "path": "/" }, "label": "disk" } }
+```
+
+`~` is not expanded for program inputs (the script gets the literal text); only `file` paths expand a leading `~/`.
+
+`use` and `with` work on keys, dials, strip segments and pedals. Fields set on the control (`label`, `icon`, `color`, `on`)
+override the block for that control.
+
+## block.json
+
+Unknown keys are errors. Every field:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `schema` | yes | `1` |
+| `name` | yes | equals the folder name |
+| `description` | yes | one line |
+| `controls` | yes | non-empty list of `key`, `dial`, `strip`, `pedal`; the block can be used only on those |
+| `inputs` | no | `{ name: { "type": "string" \| "number" \| "bool" \| "enum" \| "color", "required": bool, "default": v, "values": [...] (enum only), "description": "..." } }`. A `color` is `#rrggbb` or `accent`, `muted`, `urgent`, `foreground`, `background`. |
+| `state` | no | one state source, `{ "use": "<behavior>", ...params }` (below) |
+| `render` | no | slots `icon`, `title`, `value`, `caption`, `band`, `bandColor`, `color`, `progress` |
+| `on` | no | `{ input: action }`; inputs `press`, `release`, `hold`, `double` (keys), `cw`, `ccw`, `press`, `release` (dials), `press`, `release` (pedals) |
+| `hosts` | no | hostnames an `http` source may reach |
+| `act` | no | script (a literal path inside the folder) a `block` action runs |
+| `tags` | no | list of text labels for finding the block (`["github", "ci"]`) |
+| `requires` | no | programs the block needs on PATH, bare names matching `[A-Za-z0-9._+-]+` (`["gh"]`); no slashes |
+
+A slot is a fixed value, a template, or a `when` list:
+
+```json
+"title": "{input.repo|basename}",
+"value": "{state.volume|round}%",
+"color": { "when": [ { "if": "state.status == 'failure'", "then": "urgent" },
+                     { "if": "state.muted and state.volume > 0", "then": "#2e7d4f" } ],
+           "else": "muted" }
+```
+
+- Templates: `{state.a.b}`, `{input.x}`; filters `basename`, `upper`, `lower`, `round`, `pct` (0-100 rounded and clamped, no `%`),
+  `default:'text'`. A missing field is an empty string. `{{` is a literal `{`. Any other placeholder (`${HOME}`, `{}`,
+  `{ cmd; }`) or an unknown filter is a validation error: write `{{` for a literal brace.
+- Expressions: a field, a comparison (`== != < <= > >=`) with a literal, `and`, `or`, `not`, parentheses. Nothing else.
+- `caption` is one or two lines (`\n` between them). `progress` is 0-100. `icon` is `glyph:X` (a Nerd Font character),
+  `asset:FILE` (a file in the block folder: relative, no `..`) or `file:PATH`; `a|b` tries candidates in order. A block's
+  `file:` path must be in the cover-art cache or inside the file scope (`$HOME`/`$XDG_RUNTIME_DIR`, not private folders or
+  other blocks). Icon files must be regular files; pictures larger than 2048 x 2048 are not drawn.
+- Actions: `command`, `page`, `hotkey`, `gato`, `toggle`, `sequence` (with `wait` steps), `back`, `block`.
+
+## One example per behavior
+
+Each example is a complete `block.json` (plus its script where it has one).
+
+### program, poll
+
+`disk-free/block.json`
+
+```json
+{
+  "schema": 1, "name": "disk-free", "description": "Free space on a path, as a percentage.",
+  "controls": ["key"],
+  "inputs": { "path": { "type": "string", "default": "/" } },
+  "state": { "use": "program", "run": "./free.sh", "every": 60 },
+  "render": {
+    "title": "Disk", "value": "{state.free}%", "caption": "{input.path}", "progress": "{state.used}",
+    "color": { "when": [ { "if": "state.free < 10", "then": "urgent" } ], "else": "muted" }
+  }
+}
+```
+
+`disk-free/free.sh` (`chmod +x`). The path arrives in the environment, not on argv:
+
+```sh
+#!/bin/sh
+used=$(df --output=pcent "$GATO_INPUT_PATH" | tail -n 1 | tr -dc '0-9')
+printf '{"used":%s,"free":%s}\n' "$used" "$((100 - used))"
+```
+
+Rules: print one JSON object (at most 64 KiB) and exit within min(`every`, 20) seconds. The object is `state`.
+
+### program, stream
+
+`load-live/block.json`
+
+```json
+{
+  "schema": 1, "name": "load-live", "description": "1-minute load average, pushed every 2 seconds.",
+  "controls": ["key", "strip"],
+  "state": { "use": "program", "run": "./watch.sh", "mode": "stream" },
+  "render": { "title": "Load", "value": "{state.load}" }
+}
+```
+
+`load-live/watch.sh`
+
+```sh
+#!/bin/sh
+while :; do
+  printf '{"load":"%s"}\n' "$(cut -d' ' -f1 /proc/loadavg)"
+  sleep 2
+done
+```
+
+One JSON object per line, at most 16 KiB each, and flush every line. The daemon coalesces to the newest (about 20 a second) and
+restarts a script that exits (1 s backoff doubling to 5 min) or prints over 1000 lines a second for 2 s.
+
+### pipewire
+
+```json
+{
+  "schema": 1, "name": "mic-toggle", "description": "Microphone mute state; press toggles it.",
+  "controls": ["key"],
+  "inputs": { "target": { "type": "string", "default": "source", "description": "source, sink or a node.name" } },
+  "state": { "use": "pipewire", "target": "{input.target}" },
+  "render": {
+    "title": "Mic", "value": "{state.volume}%",
+    "icon": { "when": [ { "if": "state.muted", "then": "glyph:󰍭" } ], "else": "glyph:󰍬" },
+    "color": { "when": [ { "if": "state.muted", "then": "urgent" } ], "else": "background" }
+  },
+  "on": { "press": { "type": "command", "run": "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle" } }
+}
+```
+
+State: `volume` (0-100), `muted`, `name`. `target` is `sink` (default), `source` or a PipeWire `node.name`. No polling.
+
+### mpris
+
+```json
+{
+  "schema": 1, "name": "now-playing", "description": "What a media player is playing, with its cover.",
+  "controls": ["key", "strip"],
+  "inputs": { "player": { "type": "string", "default": "active", "description": "active, or a name such as spotify" } },
+  "state": { "use": "mpris", "player": "{input.player}" },
+  "render": {
+    "icon": "file:{state.art}|glyph:󰝚", "title": "{state.artist}", "caption": "{state.title}",
+    "color": { "when": [ { "if": "state.status == 'Playing'", "then": "accent" } ], "else": "muted" }
+  },
+  "on": { "press": { "type": "command", "run": "playerctl play-pause" } }
+}
+```
+
+State: `title`, `artist`, `album`, `status`, `art` (always a local file in the daemon's art cache), `position`, `length`
+(whole seconds, as of the last change), `player`. No player gives `{"status":"Stopped"}`.
+
+### hyprland
+
+```json
+{
+  "schema": 1, "name": "active-app", "description": "The focused window's class.",
+  "controls": ["key"],
+  "state": { "use": "hyprland", "event": "activewindow", "field": "class" },
+  "render": { "title": "Focus", "value": "{state.class|default:'none'}" }
+}
+```
+
+`activewindow` gives `class` and `title`; `workspace` gives `workspace`; any other Hyprland event name gives `event` and
+`data`. With `field`, the control redraws only when that field changes.
+
+### file
+
+```json
+{
+  "schema": 1, "name": "status-file", "description": "One value from a JSON file that another tool keeps up to date.",
+  "controls": ["key"],
+  "inputs": {
+    "path": { "type": "string", "required": true, "description": "file under $HOME, e.g. ~/.cache/build-status.json" }
+  },
+  "state": { "use": "file", "path": "{input.path}", "format": "json" },
+  "render": { "title": "Build", "value": "{state.status|default:'?'}" }
+}
+```
+
+`format` is `json` (default), `kv` (`KEY=value` lines, `#` comments) or `text` (`{"text": ...}`). It re-reads on every change. The
+file must resolve inside `$HOME` or `$XDG_RUNTIME_DIR`, be a regular file of at most 64 KiB and not sit under `~/.ssh`,
+`~/.gnupg`, `~/.local/share/keyrings`, `~/.password-store` or another block's folder.
+
+### http
+
+```json
+{
+  "schema": 1, "name": "api-quota", "description": "Remaining GitHub API calls.",
+  "controls": ["key"],
+  "inputs": { "token": { "type": "string", "required": true, "description": "secret:<name> holding a token" } },
+  "state": {
+    "use": "http", "url": "https://api.github.com/rate_limit", "path": "resources.core", "every": 300,
+    "headers": { "Authorization": "Bearer {input.token}", "Accept": "application/json" }
+  },
+  "render": { "title": "API", "value": "{state.remaining}" },
+  "hosts": ["api.github.com"]
+}
+```
+
+`https` only (plain `http` only to a loopback host), the host must be in `hosts`, 5 s timeout, 256 KiB body, no redirects,
+`every` at least 10 (default 60). `path` is a dot path into the JSON (`a.b.0.c`).
+
+### clock
+
+```json
+{
+  "schema": 1, "name": "clock", "description": "The local time, and the date as a caption.",
+  "controls": ["key", "strip"],
+  "inputs": { "format": { "type": "string", "default": "%H:%M" } },
+  "state": { "use": "clock", "format": "{input.format}" },
+  "render": { "value": "{state.time}", "caption": "{state.date}" }
+}
+```
+
+State: `time` and `date`. Supported specifiers: `%H %M %S %I %p %a %b %d %Y %%`. It ticks each minute, or each second when a format
+shows seconds. `date` is a second param (default `%a %d %b`).
+
+### gato
+
+```json
+{
+  "schema": 1, "name": "lights-toggle", "description": "Key Lights on or off.",
+  "controls": ["key"],
+  "state": { "use": "gato", "key": "lights.on" },
+  "render": {
+    "title": "Lights", "icon": "glyph:󰌵",
+    "color": { "when": [ { "if": "state.value", "then": "accent" } ], "else": "muted" }
+  },
+  "on": { "press": { "type": "gato", "method": "lightsToggle" } }
+}
+```
+
+The value Gato's shell pushes under `key` (`lights.on`, `lights.brightness`, `lights.temperature`, `camera.present`,
+`camera.inUse`, `camera.off`, `prompter.connected`, `prompter.mode`, `prompter.screenOff`, `prompter.playing`,
+`prompter.autopilot`) arrives as `state.value`. No process runs.
+
+## Actions beyond `command`
+
+A `toggle` decides against `state`, so its block needs a `state` source; in a stateless block the condition reads an empty
+state (every field missing), so `state.x` is false but `not state.x` is true.
+
+```json
+"on": {
+  "press":  { "type": "toggle", "if": "state.muted", "then": { "type": "command", "run": "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0" },
+              "else": { "type": "command", "run": "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1" } },
+  "hold":   { "type": "sequence", "steps": [ { "type": "command", "run": "notify-send once" }, { "type": "wait", "ms": 300 }, { "type": "back" } ] },
+  "double": { "type": "page", "to": "next" }
+}
+```
+
+- `hold` fires after 500 ms down and replaces `press` for that gesture; `double` is a second press within 300 ms. A key with
+  neither fires `press` immediately. Gestures work on keys only.
+- Inputs per control: keys `press`, `release`, `hold`, `double`; dials `cw`, `ccw`, `press`, `release`; strip segments `tap`,
+  `swipe-left`, `swipe-right`; pedals `press`, `release`. Every `on` name must fit one of the block's `controls` (a typo or
+  `hold` on a dial-only block is an error); a control gets only the entries for its own kind.
+- A strip segment runs its own `tap`/`swipe-*` when defined. Without them a tap presses the dial and a swipe changes page.
+- `sequence` waits sum to at most 10 s, nest at most 2 deep, and the whole sequence is killed at 10 s.
+- `block` runs the block's own script as `<script> act <input> [ticks]` with the inputs in `GATO_INPUT_*`. Set `"act": "./x.sh"`
+  in `block.json`, or let the `program` state's relative `run` double as the script. `{ "type": "block" }` passes the input that
+  fired (`press`, `cw`, ...); `{ "type": "block", "input": "mute" }` passes that name.
+
+Auto page switching is on the page, not the block: `"pages": [ { "name": "Browser", "apps": ["firefox"], "keys": {...} } ]`.
+
+## Safety rules for a block author
+
+- **Secrets are environment-only.** An input of `"secret:<name>"` is looked up with `secret-tool lookup gato <name>`. It reaches
+  your script only as `GATO_INPUT_<NAME>` (upper case, `-` becomes `_`), or an `http` header. In `run`, `args`, `url` and every
+  template it renders empty. Never put a secret in `deck.json`, `with`, a script argument or a log line.
+- **No shell for values.** A `command.run` that uses `{input.x}` or `{state.x}` never reaches a shell: it is split into
+  words (spaces separate them, `'…'` is literal, `"…"` allows only `\"` and `\\`, `\` escapes one character) and run
+  directly, each value raw inside its word, so `notify-send 'Now: {input.zone}' {input.x}` passes exactly two arguments
+  whatever the values hold. Such a command cannot use pipes, redirects, `;`, `&&`, variables, globs or `~` (validation
+  says "commands that use {…} values run without a shell"), a `$` or backtick inside double quotes, or a value as the
+  program (`{input.tool} --x`). Need a pipe? Put it in the block's `act` script and fire it with `{ "type": "block" }` (cwd =
+  the block folder, inputs in `GATO_INPUT_*`), or call a script on `PATH` with the values as arguments. A `command`
+  runs with the daemon's cwd, so `./x.sh` there does not name a file in the block folder. A command without placeholders is an `sh -c` line as before (write `{{` for a
+  literal brace). Strings that always run in a shell (a `program` with `shell: true`, an inline `source.run`) cannot use
+  placeholders at all; neither can a `program`'s `run` (values go in `args`).
+- **Values from outside are still arguments.** Anything from `http`, `mpris`, `file` or a program (including `{state.x}`
+  fed by them) can hold `-n` or `--exec=…`, and the program will read it as an option. Never make such a value the first
+  word after a program that takes options, and never hand one to an interpreter (`sh -c`, `env`, `xargs`, `find -exec`,
+  `ssh`), which runs it. Put it after a fixed prefix (`xdg-open https://github.com/{input.repo}/actions`) or after `--`
+  (`notify-send -- {state.title}`), where the program supports it.
+- **Scope.** `file` stays inside `$HOME` or `$XDG_RUNTIME_DIR` and out of the private folders and other blocks. `http` needs the
+  host in `hosts` and `https`. Scripts run with cwd = the block folder, `PATH` = the daemon's plus `~/.local/bin`.
+- **Caps** (an error, never truncation): poll output 64 KiB, stream line 16 KiB, `file` 64 KiB, `http` body 256 KiB, cover art
+  2 MiB and 1024 × 1024 px (`https` from a public host only), `block.json` 256 KiB, `deck.json` 4 MiB, deck and page names
+  64 characters. The socket takes lines of at most 64 KiB, 16 clients, and 16 unhandled lines per client.
+  **Deadlines:** poll min(`every`, 20) s, `command`/`gato`/`hotkey`/`block` 10 s, `sequence` 10 s.
+- A bad block disables only its own controls (the `!` face, plus a `block-error` event on the socket). It never takes the
+  deck down.
+- Sources run only while a control using them is on the current page of a connected deck; identical `(block, inputs)` share one.
+
+## Using and installing blocks with `gato`
+
+Agents place blocks with the `gato` command, never by editing deck.json (`skills/gato/SKILL.md`): `gato search`,
+`gato info`, `gato add`, `gato set <control> <block> --with k=v`, `gato check`, `gato render`. `gato set` REPLACES the
+whole control. A block from a git repository (`gato add owner/repo#item --json`) is shown to the person first: the
+command exits 3 with a `confirm` object (files and hashes, `hosts`, paths, `requires`, secrets, every command, script
+text), and `--yes` is passed only after they agree. Registry blocks in this repository need no confirmation. The rules
+above apply to anything an agent passes in: values from outside never go in option positions or to an interpreter, and
+`gato ctl press` runs the real action.
+
+## Test a block without a deck
+
+`gato-deck --fake <MODEL>` runs the daemon against an in-process fake deck and writes each key's image to a folder. Models
+are listed by `gato-deck --help` (`Mk2`, `Plus`, `Xl`, `Pedal`, ...). Use a scratch config home so nothing real is touched:
+
+```sh
+work=$(mktemp -d -p "$XDG_RUNTIME_DIR")
+mkdir -p "$work/cfg/omarchy/gato/blocks"
+cp -r disk-free "$work/cfg/omarchy/gato/blocks/"        # your block folder
+cat > "$work/deck.json" <<'JSON'
+{ "version": 2, "decks": { "FAKE0001": { "pages": [ { "keys": { "0": { "use": "disk-free", "with": { "path": "/" } } } } ] } } }
+JSON
+XDG_CONFIG_HOME="$work/cfg" gato-deck --fake Mk2 --config "$work/deck.json" \
+  --socket "$work/s.sock" --fake-dir "$work/out" &
+sleep 3; ls "$work/out/FAKE0001"                         # key-00.png ... one PNG per key
+```
+
+Open `key-00.png` to see the result. A broken block draws the `!` face on its key, and the socket says why:
+
+```sh
+python3 - "$work/s.sock" <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.settimeout(2)
+s.sendall(b'{"op":"hello","client":"test","version":1}\n')
+print(s.recv(65536).decode())     # look for {"ev":"block-error", ... "message": "..."}
+PY
+```
+
+Edit `block.json` or the script while it runs: the daemon reloads blocks on change. Stop it with `kill %1`. Set `RUST_LOG=debug` to
+see source starts and failures. Also run the repo's checks: `cd deck && cargo test`, `bash tests/run-all.sh`.

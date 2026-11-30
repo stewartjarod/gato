@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "name": "volume",
+  "description": "Output or input volume dial with mute on press.",
+  "controls": ["dial", "key"],
+  "inputs": {
+    "target": { "type": "enum", "values": ["sink", "source"], "default": "sink", "description": "sink is the speakers, source the microphone" },
+    "step":   { "type": "number", "default": 5, "description": "percent per dial click" }
+  },
+  "state": { "use": "pipewire", "target": "{input.target}" },
+  "render": {
+    "title": "Volume",
+    "value": "{state.volume|round}%",
+    "progress": "{state.volume}"
+  },
+  "on": {
+    "press": { "type": "toggle", "if": "input.target == 'source'",
+               "then": { "type": "command", "run": "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle" },
+               "else": { "type": "command", "run": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle" } },
+    "cw":    { "type": "toggle", "if": "input.target == 'source'",
+               "then": { "type": "command", "run": "wpctl set-volume @DEFAULT_AUDIO_SOURCE@ {input.step}%+" },
+               "else": { "type": "command", "run": "wpctl set-volume @DEFAULT_AUDIO_SINK@ {input.step}%+" } },
+    "ccw":   { "type": "toggle", "if": "input.target == 'source'",
+               "then": { "type": "command", "run": "wpctl set-volume @DEFAULT_AUDIO_SOURCE@ {input.step}%-" },
+               "else": { "type": "command", "run": "wpctl set-volume @DEFAULT_AUDIO_SINK@ {input.step}%-" } }
+  },
+  "tags": ["audio", "volume", "dial"],
+  "requires": ["wpctl"]
+}

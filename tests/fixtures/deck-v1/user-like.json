@@ -1,0 +1,496 @@
+{
+  "version": 1,
+  "decks": {
+    "FAKE0001": {
+      "name": "Desk",
+      "brightness": 70,
+      "sleepAfterMin": 10,
+      "pages": [
+        {
+          "name": "Home",
+          "keys": {
+            "0": {
+              "icon": "glyph:",
+              "label": "Lights",
+              "color": null,
+              "action": {
+                "type": "gato",
+                "method": "lightsToggle",
+                "args": []
+              },
+              "stateFrom": "lights.on"
+            },
+            "1": {
+              "icon": "glyph:",
+              "label": "Brighter",
+              "color": null,
+              "action": {
+                "type": "gato",
+                "method": "lightsBrighter",
+                "args": []
+              }
+            },
+            "2": {
+              "icon": "glyph:",
+              "label": "Dimmer",
+              "color": null,
+              "action": {
+                "type": "gato",
+                "method": "lightsDimmer",
+                "args": []
+              }
+            },
+            "3": {
+              "icon": "glyph:",
+              "label": "Terminal",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "ghostty"
+              }
+            },
+            "4": {
+              "icon": "glyph:",
+              "label": "Browser",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "xdg-open https://example.com/"
+              }
+            },
+            "5": {
+              "icon": "glyph:",
+              "label": "Docs",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "xdg-open https://example.com/docs"
+              }
+            },
+            "6": {
+              "icon": "glyph:",
+              "label": "Mute",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+              }
+            },
+            "7": {
+              "icon": "glyph:",
+              "label": "Lock",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "loginctl lock-session"
+              }
+            },
+            "8": {
+              "icon": "glyph:",
+              "label": "Shot",
+              "color": null,
+              "action": {
+                "type": "hotkey",
+                "keys": "SUPER SHIFT, S"
+              }
+            },
+            "9": {
+              "icon": "glyph:",
+              "label": "Files",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "nautilus"
+              }
+            },
+            "10": {
+              "icon": "glyph:",
+              "label": "Camera",
+              "color": null,
+              "action": {
+                "type": "gato",
+                "method": "cameraToggle",
+                "args": []
+              }
+            },
+            "11": {
+              "icon": "glyph:",
+              "label": "Clock",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "true"
+              },
+              "source": {
+                "run": "date +%H:%M",
+                "every": 30
+              }
+            },
+            "12": {
+              "icon": "glyph:",
+              "label": "Weather",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "true"
+              },
+              "source": {
+                "run": "gato-src-weather 'Example'",
+                "every": 600
+              }
+            },
+            "13": {
+              "icon": "glyph:",
+              "label": "Markets",
+              "color": null,
+              "action": {
+                "type": "page",
+                "to": 1
+              }
+            },
+            "14": {
+              "icon": "glyph:",
+              "label": "Controls",
+              "color": null,
+              "action": {
+                "type": "page",
+                "to": 2
+              }
+            }
+          }
+        },
+        {
+          "name": "Markets",
+          "keys": {
+            "0": {
+              "icon": "glyph:",
+              "label": "SPY",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "xdg-open https://example.com/quote/SPY"
+              },
+              "source": {
+                "run": "gato-src-quote 'SPY'",
+                "every": 60
+              }
+            },
+            "1": {
+              "icon": "glyph:",
+              "label": "QQQ",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "xdg-open https://example.com/quote/QQQ"
+              },
+              "source": {
+                "run": "gato-src-quote 'QQQ'",
+                "every": 60
+              }
+            },
+            "2": {
+              "icon": "glyph:",
+              "label": "DIA",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "xdg-open https://example.com/quote/DIA"
+              },
+              "source": {
+                "run": "gato-src-quote 'DIA'",
+                "every": 60
+              }
+            },
+            "3": {
+              "icon": "glyph:",
+              "label": "IWM",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "xdg-open https://example.com/quote/IWM"
+              },
+              "source": {
+                "run": "gato-src-quote 'IWM'",
+                "every": 60
+              }
+            },
+            "4": {
+              "icon": "glyph:",
+              "label": "GLD",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "xdg-open https://example.com/quote/GLD"
+              },
+              "source": {
+                "run": "gato-src-quote 'GLD'",
+                "every": 60
+              }
+            },
+            "5": {
+              "icon": "glyph:",
+              "label": "SLV",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "xdg-open https://example.com/quote/SLV"
+              },
+              "source": {
+                "run": "gato-src-quote 'SLV'",
+                "every": 60
+              }
+            },
+            "6": {
+              "icon": "glyph:",
+              "label": "TLT",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "xdg-open https://example.com/quote/TLT"
+              },
+              "source": {
+                "run": "gato-src-quote 'TLT'",
+                "every": 60
+              }
+            },
+            "7": {
+              "icon": "glyph:",
+              "label": "BTC",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "xdg-open https://example.com/quote/BTC"
+              },
+              "source": {
+                "run": "gato-src-quote 'BTC'",
+                "every": 60
+              }
+            },
+            "8": {
+              "icon": "glyph:",
+              "label": "ETH",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "xdg-open https://example.com/quote/ETH"
+              },
+              "source": {
+                "run": "gato-src-quote 'ETH'",
+                "every": 60
+              }
+            },
+            "9": {
+              "icon": "glyph:",
+              "label": "AAPL",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "xdg-open https://example.com/quote/AAPL"
+              },
+              "source": {
+                "run": "gato-src-quote 'AAPL'",
+                "every": 60
+              }
+            },
+            "10": {
+              "icon": "glyph:",
+              "label": "MSFT",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "xdg-open https://example.com/quote/MSFT"
+              },
+              "source": {
+                "run": "gato-src-quote 'MSFT'",
+                "every": 60
+              }
+            },
+            "11": {
+              "icon": "glyph:",
+              "label": "NVDA",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "xdg-open https://example.com/quote/NVDA"
+              },
+              "source": {
+                "run": "gato-src-quote 'NVDA'",
+                "every": 60
+              }
+            },
+            "12": {
+              "icon": "glyph:",
+              "label": "Home",
+              "color": null,
+              "action": {
+                "type": "page",
+                "to": 0
+              }
+            },
+            "13": {
+              "icon": "glyph:",
+              "label": "Prev",
+              "color": null,
+              "action": {
+                "type": "page",
+                "to": "prev"
+              }
+            },
+            "14": {
+              "icon": "glyph:",
+              "label": "Next",
+              "color": null,
+              "action": {
+                "type": "page",
+                "to": "next"
+              }
+            }
+          }
+        },
+        {
+          "name": "Controls",
+          "keys": {
+            "0": {
+              "icon": "glyph:",
+              "label": "Vol +",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+"
+              }
+            },
+            "1": {
+              "icon": "glyph:",
+              "label": "Vol -",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
+              }
+            },
+            "2": {
+              "icon": "glyph:",
+              "label": "Play",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "playerctl play-pause"
+              }
+            },
+            "3": {
+              "icon": "glyph:",
+              "label": "Next",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "playerctl next"
+              }
+            },
+            "4": {
+              "icon": "glyph:",
+              "label": "Prev",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "playerctl previous"
+              }
+            },
+            "5": {
+              "icon": "glyph:",
+              "label": "Bright +",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "brightnessctl set 10%+"
+              }
+            },
+            "6": {
+              "icon": "glyph:",
+              "label": "Bright -",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "brightnessctl set 10%-"
+              }
+            },
+            "7": {
+              "icon": "glyph:",
+              "label": "Night",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "omarchy-toggle-nightlight"
+              }
+            },
+            "8": {
+              "icon": "glyph:",
+              "label": "Idle",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "omarchy-toggle-idle"
+              }
+            },
+            "9": {
+              "icon": "glyph:",
+              "label": "Notes",
+              "color": null,
+              "action": {
+                "type": "command",
+                "run": "xdg-open https://example.com/notes"
+              }
+            },
+            "10": {
+              "icon": "glyph:",
+              "label": "Prompter",
+              "color": null,
+              "action": {
+                "type": "gato",
+                "method": "prompterToggle",
+                "args": []
+              }
+            },
+            "11": {
+              "icon": "glyph:",
+              "label": "Lights",
+              "color": null,
+              "action": {
+                "type": "gato",
+                "method": "lightsToggle",
+                "args": []
+              },
+              "stateFrom": "lights.on"
+            },
+            "12": {
+              "icon": "glyph:",
+              "label": "Home",
+              "color": null,
+              "action": {
+                "type": "page",
+                "to": 0
+              }
+            },
+            "13": {
+              "icon": "glyph:",
+              "label": "Markets",
+              "color": null,
+              "action": {
+                "type": "page",
+                "to": 1
+              }
+            },
+            "14": {
+              "icon": "glyph:",
+              "label": "Next",
+              "color": null,
+              "action": {
+                "type": "page",
+                "to": "next"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

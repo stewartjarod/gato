@@ -1,0 +1,385 @@
+#!/bin/bash
+# Gato camera helper. Ported from io.github.phil-bowens.camera-tuning 1.0.0 (MIT, Phil Bowens)
+# webcam-ctl, with an earlier facecam script's retry rule (write, read back, up to six tries).
+#
+# Stateless: it writes no config. The remembered settings live in ~/.config/omarchy/gato/camera.json,
+# which only CameraService writes (through GatoStore). `saved` reads that file and changes nothing.
+#
+# Commands (stdout is data, stderr is a one-line reason):
+#   list                    capture cameras as JSON: [{device,id,name,usb,users:[{pid,name,window}]}]
+#   controls <dev>          the camera's controls as v4l2-ctl lists them (ends "# truncated" when cut)
+#   saved <dev>             remembered controls for that camera (read only)
+#   set <dev> <name>=<v>    one control, verified (up to six tries)
+#   restore <dev> <n>=<v>.. several controls, verified; mode switches (auto*) first
+#   reset <dev>             every control to its default, verified; the caller forgets the memory
+#   off <dev>               USB camera off: de-authorize its port (asks for the password via pkexec)
+#   on <usb>                the port authorized again (asks via pkexec)
+#   users <dev>             who has the camera open, as JSON (fuser; the caller filters its own processes)
+#   usb2                    prints USB3-REQUIRED-FOR-FACECAM when a Facecam enumerates on USB 2
+#   watch                   one event per line: "added <dev>", "removed <dev>", "changed", "resumed"
+#                           (no writes: the caller runs the one restore path)
+
+set -o pipefail
+
+# The shipped paths. The root step is /usr/bin/tee writing 0 or 1 to one sysfs file, run by /usr/bin/pkexec.
+DEV_DIR=/dev
+SYS_DIR=/sys
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/gato/camera.json"
+TOOL_TIMEOUT=10
+RETRY_DELAY=0.3
+PKEXEC=/usr/bin/pkexec
+TEE=/usr/bin/tee
+# Tests only: with GATO_WEBCAM_TEST=1 these GATO_WEBCAM_* variables replace the paths above, so tests can
+# run against a fake /dev, /sys, config file and pkexec. Without that flag every one of them is ignored,
+# so the environment cannot choose what runs as root or which sysfs file it writes.
+if [[ ${GATO_WEBCAM_TEST:-} == 1 ]]; then
+  DEV_DIR="${GATO_WEBCAM_DEV_DIR:-$DEV_DIR}"
+  SYS_DIR="${GATO_WEBCAM_SYS_DIR:-$SYS_DIR}"
+  CONFIG="${GATO_WEBCAM_CONFIG:-$CONFIG}"
+  TOOL_TIMEOUT="${GATO_WEBCAM_TIMEOUT:-$TOOL_TIMEOUT}"
+  RETRY_DELAY="${GATO_WEBCAM_RETRY_DELAY:-$RETRY_DELAY}"
+  PKEXEC="${GATO_WEBCAM_PKEXEC:-$PKEXEC}"
+fi
+WRITE_TRIES=6
+CONTROLS_CAP=$((256 * 1024))
+LIST_CAP=$((256 * 1024))
+FIELD_CAP=256
+MAX_CAMERAS=128
+
+for tool in v4l2-ctl jq udevadm timeout; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "gato-webcam: needs $tool" >&2; exit 1; }
+done
+
+usage() {
+  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+fail() {
+  echo "gato-webcam: $*" >&2
+  exit 1
+}
+
+# Every device tool runs under the deadline; a wedged camera cannot hang the shell.
+run() {
+  timeout -k 2 "$TOOL_TIMEOUT" "$@"
+}
+
+# At most FIELD_CAP bytes, one line, no NULs.
+field() {
+  head -c "$FIELD_CAP" | tr -d '\0\n\r'
+}
+
+# A device argument is a video node in DEV_DIR and nothing else.
+is_video_node() {
+  [[ ${1%/*} == "$DEV_DIR" && ${1##*/} =~ ^video[0-9]+$ ]]
+}
+
+require_device() {
+  is_video_node "${1:-}" && [[ -e $1 ]] || fail "not a video device: ${1:-}"
+}
+
+# A real capture camera: v4l2loopback (virtual cameras) captures too, but has no controls of its own.
+capture_capable() {
+  run v4l2-ctl --device "$1" --info 2>/dev/null | head -c 65536 | awk '
+    /^[[:space:]]*Driver name[[:space:]]*:/ && /v4l2 loopback|v4l2loopback/ { loopback = 1 }
+    /^[[:space:]]*Device Caps[[:space:]]*:/ { inspect = 1; next }
+    inspect && /^[[:space:]]*Video Capture/ { found = 1 }
+    END { exit !(found && !loopback) }
+  '
+}
+
+camera_name() {
+  run v4l2-ctl --device "$1" --info 2>/dev/null | head -c 65536 | awk -F': ' '/Card type/ { print $2; exit }' | field
+}
+
+udev_property() {
+  run udevadm info --query=property --name="$1" 2>/dev/null | head -c 65536 \
+    | awk -F= -v key="$2" '$1 == key { print substr($0, length(key) + 2); exit }' | field
+}
+
+# The stable id of a camera: ID_SERIAL (what /dev/v4l/by-id is named after), else the bus path, else the name.
+camera_id() {
+  local serial path
+  serial=$(udev_property "$1" ID_SERIAL)
+  if [[ -n $serial ]]; then echo "$serial"; return; fi
+  path=$(udev_property "$1" ID_PATH)
+  if [[ -n $path ]]; then echo "$path"; return; fi
+  camera_name "$1"
+}
+
+# The USB device behind a video node: the sysfs directory that holds its `authorized` switch.
+usb_dir() {
+  local path
+  path=$(run udevadm info --query=path --name="$1" 2>/dev/null | head -c 4096 | head -n1)
+  [[ $path == */video4linux/* ]] || return 1
+  path=${path%%/video4linux/*}   # .../1-2.2/1-2.2:1.0
+  path=${path%/*}                # .../1-2.2
+  [[ -n $path ]] && authorized_file "$path" >/dev/null || return 1
+  echo "$path"
+}
+
+# The one file the root step may write: the `authorized` switch of a USB device under /sys/devices, named
+# like a USB port, reached without following a link, on the USB bus, with a vendor id. Thunderbolt has an
+# `authorized` file too; it does not pass.
+authorized_file() {
+  local dir="$1" full real
+  [[ $dir == /devices/* && $dir != *..* && ${dir##*/} =~ ^[0-9]+-[0-9]+(\.[0-9]+)*$ ]] || return 1
+  full="$SYS_DIR$dir"
+  real=$(readlink -f -- "$SYS_DIR" 2>/dev/null)$dir
+  [[ -d $full && $(readlink -f -- "$full" 2>/dev/null) == "$real" ]] || return 1
+  [[ $(readlink -f -- "$full/subsystem" 2>/dev/null) == */bus/usb ]] || return 1
+  [[ -f $full/idVendor && -f $full/authorized ]] || return 1
+  echo "$full/authorized"
+}
+
+devices() {
+  local dev n=0
+  for dev in "$DEV_DIR"/video*; do
+    [[ -e $dev ]] || continue
+    is_video_node "$dev" || continue
+    (( n < MAX_CAMERAS )) || break
+    capture_capable "$dev" && { echo "$dev"; n=$((n + 1)); }
+  done
+}
+
+# The window of a process, or of the nearest ancestor that owns one (Hyprland clients, by pid).
+window_of_pid() {
+  local pid="$1" clients="$2" title step=0 ppid
+  while [[ -n $pid && $pid != 0 && $pid != 1 ]] && (( step < 16 )); do
+    title=$(jq -r --argjson p "$pid" 'first(.[] | select(.pid == $p) | .title) // empty' <<<"$clients" 2>/dev/null | field)
+    [[ -n $title ]] && { echo "$title"; return 0; }
+    ppid=$(sed 's/^.*) //' "/proc/$pid/stat" 2>/dev/null | cut -d' ' -f2)
+    pid=$ppid
+    step=$((step + 1))
+  done
+  return 0
+}
+
+# Who has the camera open, per fuser (no privileges needed for this user's processes). The shell's own
+# preview handle (quickshell*) is not a user of the camera. Output: a JSON array.
+camera_users() {
+  local dev="$1" pid name window clients="[]" out=""
+  for pid in $(run fuser "$dev" 2>/dev/null | head -c 4096); do
+    pid=${pid%%[a-z]*}   # fuser may suffix an access letter
+    [[ $pid =~ ^[0-9]+$ ]] || continue
+    name=$(field 2>/dev/null </proc/"$pid"/comm)
+    [[ -n $name ]] || continue
+    [[ $name == quickshell* ]] && continue
+    if [[ $clients == "[]" ]] && command -v hyprctl >/dev/null 2>&1; then
+      clients=$(run hyprctl clients -j 2>/dev/null | head -c 1048576)
+      [[ -n $clients ]] || clients="[]"
+    fi
+    window=$(window_of_pid "$pid" "$clients")
+    out+=$(jq -cn --argjson pid "$pid" --arg name "$name" --arg window "$window" \
+      '{pid: $pid, name: $name, window: $window}')$'\n'
+  done
+  printf '%s' "$out" | jq -cs '.'
+}
+
+# The USB device's sysfs path, or nothing when the camera is not on a switchable USB port.
+# Holder check for one node (the open/close watcher calls it after its debounce).
+cmd_users() {
+  require_device "$1"
+  camera_users "$1"
+}
+
+cmd_list() {
+  local dev usb
+  {
+    for dev in $(devices); do
+      usb=$(usb_dir "$dev" || true)
+      jq -cn --arg device "$dev" --arg id "$(camera_id "$dev")" --arg name "$(camera_name "$dev")" \
+        --arg usb "$usb" --argjson users "$(camera_users "$dev")" \
+        '{device: $device, id: $id, name: $name, usb: $usb, users: $users}'
+    done
+  } | jq -cs 'sort_by(.device) | unique_by(.id)' | head -c "$LIST_CAP"
+}
+
+# The camera's controls as v4l2-ctl prints them, at most CONTROLS_CAP bytes. A cut listing ends with a
+# marker line, so the caller can say the list is short rather than show a shorter camera.
+cmd_controls() {
+  require_device "$1"
+  local out rc
+  out=$(export LC_ALL=C; run v4l2-ctl --device "$1" --list-ctrls-menus 2>/dev/null | head -c $((CONTROLS_CAP + 1)); exit "${PIPESTATUS[0]}")
+  rc=$?
+  if (( ${#out} > CONTROLS_CAP )); then
+    printf '%s\n# truncated\n' "${out:0:CONTROLS_CAP}"
+  else
+    printf '%s\n' "$out"
+  fi
+  return "$rc"
+}
+
+# Read only: the controls remembered for this camera in camera.json (keyed by its id).
+cmd_saved() {
+  require_device "$1"
+  local id
+  id=$(camera_id "$1")
+  if [[ -f $CONFIG ]]; then
+    jq -c --arg id "$id" '.[$id].controls // {}' "$CONFIG" 2>/dev/null || echo '{}'
+  else
+    echo '{}'
+  fi
+}
+
+# Writes one control and reads it back: the Facecam answers EPIPE to a write, and
+# only a read-back that matches counts. A failed write is retried, up to WRITE_TRIES times.
+write_verified() {
+  local dev="$1" name="$2" value="$3" i got
+  for (( i = 1; i <= WRITE_TRIES; i++ )); do
+    run v4l2-ctl --device "$dev" --set-ctrl "$name=$value" >/dev/null 2>&1
+    got=$(run v4l2-ctl --device "$dev" --get-ctrl "$name" 2>/dev/null | head -c 256 | awk -F': *' '{ print $2; exit }')
+    [[ $got == "$value" ]] && return 0
+    (( i < WRITE_TRIES )) && sleep "$RETRY_DELAY"
+  done
+  echo "gato-webcam: could not set $name=$value" >&2
+  return 1
+}
+
+cmd_set() {
+  local dev="${1:-}" assignment="${2:-}"
+  require_device "$dev"
+  [[ $assignment =~ ^([a-z0-9_]+)=(-?[0-9]+)$ ]] || fail "expected control=value, got '$assignment'"
+  write_verified "$dev" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+}
+
+# Mode switches (names containing "auto") go first, so a manual value is not refused as inactive or
+# overwritten by an automatic mode that is still on. Bad assignments are skipped, with a note.
+cmd_restore() {
+  local dev="${1:-}" a rc=0 pass name value
+  shift || true
+  require_device "$dev"
+  local -a valid=()
+  for a in "$@"; do
+    if [[ $a =~ ^[a-z0-9_]+=-?[0-9]+$ ]]; then valid+=("$a"); else echo "gato-webcam: skipped '$a'" >&2; fi
+  done
+  for pass in auto other; do
+    for a in "${valid[@]}"; do
+      [[ $a =~ ^([a-z0-9_]+)=(-?[0-9]+)$ ]] || continue
+      name=${BASH_REMATCH[1]}; value=${BASH_REMATCH[2]}
+      if [[ $pass == auto ]]; then [[ $name == *auto* ]] || continue; else [[ $name == *auto* ]] && continue; fi
+      write_verified "$dev" "$name" "$value" || rc=1
+    done
+  done
+  return $rc
+}
+
+# name=default for every control that is active right now, from a fresh listing.
+defaults_listing() {
+  run v4l2-ctl --device "$1" --list-ctrls 2>/dev/null | head -c "$CONTROLS_CAP" | awk '
+    /^[[:space:]]*[a-z0-9_]+ 0x[0-9a-f]+ \((bool|int|menu|intmenu)\)/ && !/inactive/ {
+      name = $1
+      for (i = 1; i <= NF; i++) if ($i ~ /^default=-?[0-9]+$/) { split($i, kv, "="); print name "=" kv[2] }
+    }'
+}
+
+# Defaults, mode switches first. A switch can make other controls inactive (white balance under auto), and an
+# inactive control refuses writes, so the listing is taken again after the switches are back at their defaults.
+cmd_reset() {
+  local dev="${1:-}" line rc=0
+  require_device "$dev"
+  local -a first=() rest=()
+  while IFS= read -r line; do
+    [[ $line == *auto* ]] && first+=("$line")
+  done < <(defaults_listing "$dev")
+  (( ${#first[@]} )) && { cmd_restore "$dev" "${first[@]}" || rc=1; }
+  while IFS= read -r line; do
+    [[ $line == *auto* ]] || rest+=("$line")
+  done < <(defaults_listing "$dev")
+  (( ${#rest[@]} )) && { cmd_restore "$dev" "${rest[@]}" || rc=1; }
+  return $rc
+}
+
+# The only root step: tee writes 0 or 1 to the authorized switch. The value travels on stdin and the path
+# in argv, so nothing from this plugin's directory runs as root, and the polkit dialog shows what it does.
+set_authorized() {
+  local file="$1" value="$2"
+  [[ $value == 0 || $value == 1 ]] || return 1
+  printf '%s\n' "$value" | "$PKEXEC" "$TEE" -- "$file" >/dev/null
+}
+
+cmd_off() {
+  local dev="${1:-}" usb file
+  require_device "$dev"
+  usb=$(usb_dir "$dev") || fail "$dev is not a USB camera that can be switched off"
+  file=$(authorized_file "$usb") || fail "$usb has no authorized switch"
+  set_authorized "$file" 0
+}
+
+cmd_on() {
+  local usb="${1:-}" file
+  [[ -n $usb ]] || fail "on needs the USB device path"
+  file=$(authorized_file "$usb") || fail "$usb is not a USB device"
+  set_authorized "$file" 1
+}
+
+# A Facecam at USB 2 says so in its product string (lsusb and sysfs) and has no video node.
+cmd_usb2() {
+  local report
+  report=$({ run lsusb 2>/dev/null; cat "$SYS_DIR"/bus/usb/devices/*/product 2>/dev/null; true; })
+  [[ $report == *USB3-REQUIRED-FOR-FACECAM* ]] && echo USB3-REQUIRED-FOR-FACECAM
+  return 0
+}
+
+# Events only. The producers run in one process substitution, so one TERM here ends all of them.
+cmd_watch() {
+  local line path producer ev
+  exec {ev}< <(
+    trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM INT
+    stdbuf -oL inotifywait -m -q -e create -e delete --format 'dev %e %w%f' "$DEV_DIR" 2>/dev/null &
+    if [[ -d "$DEV_DIR/bus/usb" ]]; then
+      stdbuf -oL inotifywait -m -r -q -e create -e delete --format 'usb %e %w%f' "$DEV_DIR/bus/usb" 2>/dev/null &
+    fi
+    # logind announces the wake as PrepareForSleep (false,).
+    stdbuf -oL gdbus monitor --system --dest org.freedesktop.login1 --object-path /org/freedesktop/login1 2>/dev/null \
+      | stdbuf -oL sed -n 's/.*PrepareForSleep (\(true\|false\),\?).*/sleep \1/p' &
+    # The reader going away takes the producers with it.
+    while kill -0 "$$" 2>/dev/null && [[ -n $(jobs -rp) ]]; do sleep 2; done
+    kill $(jobs -p) 2>/dev/null
+  )
+  producer=$!
+  trap 'exec 2>/dev/null; kill -TERM "$producer" 2>/dev/null; exit 0' TERM INT
+
+  while IFS= read -r -u "$ev" line; do
+    case $line in
+      "dev CREATE "*)
+        path=${line#dev CREATE }
+        is_video_node "$path" || continue
+        run udevadm settle --timeout=5 2>/dev/null
+        capture_capable "$path" || continue
+        echo "added $path" || exit 0
+        ;;
+      "dev DELETE "*)
+        path=${line#dev DELETE }
+        is_video_node "$path" || continue
+        echo "removed $path" || exit 0
+        ;;
+      "usb "*)
+        echo "changed" || exit 0
+        ;;
+      "sleep false")
+        # Give the USB stack a moment to bring devices back; the caller waits again before it restores.
+        sleep 2
+        echo "resumed" || exit 0
+        ;;
+    esac
+  done
+  kill -TERM "$producer" 2>/dev/null
+  return 0
+}
+
+case "${1:-}" in
+  list) cmd_list ;;
+  users) cmd_users "${2:-}" ;;
+  controls) cmd_controls "${2:-}" ;;
+  saved) cmd_saved "${2:-}" ;;
+  set) cmd_set "${2:-}" "${3:-}" ;;
+  restore) cmd_restore "${2:-}" "${@:3}" ;;
+  reset) cmd_reset "${2:-}" ;;
+  off) cmd_off "${2:-}" ;;
+  on) cmd_on "${2:-}" ;;
+  usb2) cmd_usb2 ;;
+  watch) cmd_watch ;;
+  -h | --help | help | "") usage ;;
+  *) fail "unknown command '$1'" ;;
+esac

@@ -1,0 +1,13 @@
+# Gato: let the logged-in user open Elgato Stream Deck devices without root.
+# uaccess grants the seated user an ACL on the USB node (libusb) and on the hidraw node (hidapi).
+# Only Stream Deck product ids are listed (vendor 0fd9), the ones the elgato-streamdeck crate that
+# gato-deck is built on supports. Facecam (video4linux), Key Lights (network) and Wave mics (ALSA)
+# need no rule, so they are not covered.
+#
+#   0060 Original (1st rev)   006d Original V2        0063 Mini                 0090 Mini Mk2
+#   00b3 Mini Discord Edition 00b8 Mini Mk2 Module    006c XL                   008f XL V2
+#   00ba XL V2 Module         0080 Mk2                00a5 Mk2 Scissor Keys     00b9 Mk2 Module
+#   00e4 Mk2 Module Scissor   009a Neo                0086 Pedal                0084 Plus
+#   00c6 Plus XL
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0fd9", ATTRS{idProduct}=="0060|006d|0063|0090|00b3|00b8|006c|008f|00ba|0080|00a5|00b9|00e4|009a|0086|0084|00c6", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0fd9", ATTRS{idProduct}=="0060|006d|0063|0090|00b3|00b8|006c|008f|00ba|0080|00a5|00b9|00e4|009a|0086|0084|00c6", TAG+="uaccess"

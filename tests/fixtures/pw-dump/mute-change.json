@@ -1,0 +1,61 @@
+[
+  {
+    "id": 69,
+    "type": "PipeWire:Interface:Node",
+    "version": 3,
+    "permissions": [
+      "r",
+      "w",
+      "x",
+      "m"
+    ],
+    "info": {
+      "max-input-ports": 0,
+      "max-output-ports": 129,
+      "change-mask": [
+        "params"
+      ],
+      "n-input-ports": 0,
+      "n-output-ports": 2,
+      "state": "suspended",
+      "error": null,
+      "props": {
+        "media.class": "Audio/Source",
+        "node.description": "USB Microphone Mono",
+        "node.name": "alsa_input.usb-Generic_USB_Microphone-00.mono-fallback",
+        "node.nick": "USB Microphone",
+        "object.id": 69,
+        "object.serial": 82
+      },
+      "params": {
+        "Props": [
+          {
+            "volume": 1.0,
+            "mute": true,
+            "channelVolumes": [
+              1.0,
+              1.0
+            ],
+            "channelMap": [
+              "FL",
+              "FR"
+            ],
+            "softMute": false,
+            "softVolumes": [
+              1.0,
+              1.0
+            ]
+          },
+          {
+            "device": "front:1",
+            "params": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": 70,
+    "info": null
+  }
+]

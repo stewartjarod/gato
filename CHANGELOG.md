@@ -1,0 +1,74 @@
+# Changelog
+
+All notable changes to this plugin are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the plugin follows
+[Semantic Versioning](https://semver.org/). `manifest.json` holds the current version.
+
+## [Unreleased]
+
+### Added
+- **deck:** blocks, reusable controls defined by a `block.json` folder under `~/.config/omarchy/gato/blocks/`, used from `deck.json` with `use` and `with`; a bad block disables only its own control (the `!` face and a `block-error` socket event)
+- **deck:** native state sources with no process per key: `pipewire`, `mpris` (with cached cover art), `hyprland`, `file`, `http`, `clock` and `gato`, next to `program` in poll and stream modes
+- **deck:** template placeholders and `when` expressions for render slots; a command that uses a placeholder runs as an argument list with no shell, so a value can never run as code
+- **deck:** `hold` and `double` key inputs, and the `toggle`, `sequence`, `back` and `block` actions
+- **deck:** pages that list `apps` follow the focused window's class, and `devices` reports `pageSource`
+- **deck:** `secret:<name>` inputs read from the keyring into the environment only, `file` scope rules, `http` host lists and size and time caps on every source
+- **editor:** the key inspector picks a block and its inputs, and pages get an Apps row; `deck.json` v2 is validated like the daemon does
+- **docs:** `docs/BLOCKS.md`, a short guide to writing blocks
+- **cli:** the `gato` command (the gato-deck binary run as `gato`) for people and agents: `search`, `info`, `add` (first-party `registry/` or `owner/repo#item` pinned to a commit, shown before install), `remove`, `set`, `unset`, `page`, `check`, `show`, `render` (offline PNG preview), `ctl` and `secret`, all with `--json`
+- **registry:** first-party blocks: clock, github-ci, mic-toggle, now-playing and volume
+- **agents:** an agent skill (`skills/gato`, opt-in link from `setup.sh`), `llms.txt` and an agent section in `AGENTS.md`
+- **cli:** `gato doctor [--fix] [--json]` checks the daemon, deck permissions, udev rule, deck.json, block requirements, Key Lights and camera; `--fix` only restarts gato-deck
+
+### Changed
+- The plugin is now called Gato (it was OmaGato); the id `stewartjarod.gato` and the files on disk are unchanged
+- **editor:** reloads `deck.json` when it changes outside the editor and never saves over a newer file (a shared lock with `gato`)
+- **security:** every text label is plain text; reads, process output, downloads and the daemon socket are bounded in size and time; the socket accepts only your own user; cover art comes only over https from public hosts; the udev rule covers Stream Decks only and installs without a root shell; the Prompter fixes ask before changing anything
+- **deck:** `deck.json` schema v2; v1 files load and behave exactly as before, and the editor escapes `{` as `{{` when it saves one as v2
+
+### Fixed
+- **lights:** lights are found with an active mDNS query, and a light it misses is found at its last address (serial-checked, with backoff); the row shows "found by address"
+
+## Before the public repository
+
+These versions were released before this repository was published, so they have no tags or compare links here.
+
+### 0.2.1 - 2026-10-30
+
+#### Changed
+- **deck:** learn about plugged decks from udev events, not a 2 s scan
+
+### 0.2.0 - 2026-10-30
+
+#### Added
+- **bar:** a paw print for the bar icon instead of a lightbulb
+- **menu:** one toggle row per Elgato thing, with a check mark for its state
+
+#### Fixed
+- **deck:** stop three loops that kept live data off the keys
+- **deck:** take over even when streamdeck-ui ignores SIGTERM
+- **deck:** draw keys as the old status tiles, with title, value and band
+- **deck:** match the old tiles in size and stay dark under a light theme
+- **deck:** refresh a key's live source as soon as its action ends
+- **deck:** centre icon glyphs on their ink
+- **camera:** say when no password prompt can appear
+- **drawer:** name the camera row Camera, not Facecam off
+
+### 0.1.0 - 2026-10-30
+
+#### Added
+- add the OmaGato app shell, bar icon, quick drawer and service skeleton
+- **deck:** add the gato-deck Stream Deck daemon
+- **lights:** port Key Lights control into OmaGato
+- **prompter:** port the Elgato Prompter engine into OmaGato
+- **camera:** port Camera tuning into OmaGato with retrying restore
+- **deck:** add the Stream Deck tab, editor and daemon client
+- **setup:** add setup.sh, menu rows and the pinned deck binary release flow
+
+#### Fixed
+- **prompter:** re-apply a remembered Screen off at shell start and replug
+- **prompter:** re-apply Screen off on every monitor change
+- **prompter:** handle monitor changes after derived bindings update
+- **deck:** drop the read-only implicitHeight assignment on DeckField's Loader
+
+[Unreleased]: https://github.com/stewartjarod/gato

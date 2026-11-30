@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "name": "clock",
+  "description": "The local time, and the date as a caption.",
+  "controls": [
+    "key",
+    "strip"
+  ],
+  "inputs": {
+    "format": {
+      "type": "string",
+      "default": "%H:%M",
+      "description": "strftime subset: %H %M %S %I %p %a %b %d %Y"
+    }
+  },
+  "state": {
+    "use": "clock",
+    "format": "{input.format}"
+  },
+  "render": {
+    "value": "{state.time}",
+    "caption": "{state.date}"
+  },
+  "on": {},
+  "tags": [
+    "time",
+    "date",
+    "clock"
+  ]
+}

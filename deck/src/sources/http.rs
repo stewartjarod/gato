@@ -1,0 +1,297 @@
+//! The `http` state behavior: fetch JSON every `every` seconds (default 60, at least 10).
+//!
+//! - `url` (template; secret inputs render empty) is checked with [`scope::check_url`] before
+//!   every request, and curl is given only the URL rebuilt from the checked pieces.
+//! - `path`: a dot path into the JSON (`a.b.0.c`). An object result is the state; anything else
+//!   becomes `{"value": …}`.
+//! - `headers`: name → template. A value may be `"secret:<name>"`, and a template may use a
+//!   secret input: both are resolved on the worker thread right before the request.
+//!
+//! curl runs as `curl -q … -K -`: the URL and headers go in a config on stdin, so neither
+//! headers nor secrets are ever on argv; `-q` keeps `~/.curlrc` out. 5 s timeout, 256 KiB body
+//! (`--max-filesize` and the runner's cap), `--proto =https` (`=http,https` for loopback), no
+//! redirects.
+
+use super::SourceSpec;
+use crate::actions::{run_bounded_input, size_text};
+use crate::paths;
+use crate::render::LiveOutcome;
+use crate::scope::{check_url, CheckedUrl};
+use crate::secrets::{secret_name, Secrets};
+use crate::template::{render_str, Scope};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::process::Command;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+pub const BODY_CAP: usize = 256 * 1024;
+pub const TIMEOUT: Duration = Duration::from_secs(5);
+pub const DEFAULT_EVERY: u64 = 60;
+pub const MIN_EVERY: u64 = 10;
+
+const KEYS: &[&str] = &["url", "path", "every", "headers"];
+
+fn header_name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+.^_`|~-".contains(c))
+}
+
+/// No CR, LF or NUL: any of them would start a new curl config option or header.
+fn single_line(s: &str) -> bool {
+    !s.contains(['\r', '\n', '\0'])
+}
+
+pub fn validate(params: &Map<String, Value>) -> Result<(), String> {
+    super::known_params("http", params, KEYS)?;
+    match params.get("url") {
+        Some(Value::String(s)) if !s.trim().is_empty() && single_line(s) => {}
+        _ => return Err("http needs a non-empty, single-line string 'url'".into()),
+    }
+    match params.get("path") {
+        None | Some(Value::String(_)) => {}
+        Some(_) => return Err("http: 'path' must be a string".into()),
+    }
+    match params.get("every") {
+        None => {}
+        Some(v) if v.as_u64().is_some_and(|n| n >= MIN_EVERY) => {}
+        Some(_) => {
+            return Err(format!(
+                "http: 'every' must be a whole number of seconds, {MIN_EVERY} or more"
+            ))
+        }
+    }
+    match params.get("headers") {
+        None => {}
+        Some(Value::Object(h)) => {
+            for (name, v) in h {
+                if !header_name_ok(name) {
+                    return Err(format!("http: bad header name '{name}'"));
+                }
+                match v {
+                    Value::String(s) if single_line(s) => {}
+                    _ => return Err(format!("http: header '{name}' must be a one-line string")),
+                }
+            }
+        }
+        Some(_) => return Err("http: 'headers' must be an object".into()),
+    }
+    Ok(())
+}
+
+/// An http source ready to poll.
+#[derive(Debug)]
+pub struct HttpPlan {
+    /// Rendered, not yet checked (it is checked before every request).
+    url: String,
+    path: Option<String>,
+    /// Name and template.
+    headers: Vec<(String, String)>,
+    /// The control's inputs as written (secrets still placeholders).
+    inputs: BTreeMap<String, Value>,
+    hosts: Vec<String>,
+    base_path: OsString,
+    pub every: u64,
+}
+
+pub fn prepare(spec: &SourceSpec, base_path: &OsString) -> Result<HttpPlan, String> {
+    validate(&spec.params)?;
+    let url = spec.param_text("url").unwrap_or_default();
+    let headers = spec
+        .params
+        .get("headers")
+        .and_then(Value::as_object)
+        .map(|h| {
+            h.iter()
+                .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(HttpPlan {
+        url,
+        path: spec.param_text("path").filter(|p| !p.is_empty()),
+        headers,
+        inputs: spec.inputs.clone(),
+        hosts: spec.hosts.clone(),
+        base_path: base_path.clone(),
+        every: spec
+            .params
+            .get("every")
+            .and_then(Value::as_u64)
+            .unwrap_or(DEFAULT_EVERY)
+            .max(MIN_EVERY),
+    })
+}
+
+/// A curl config value: double-quoted, `\` and `"` escaped. Callers have refused CR/LF/NUL.
+fn quoted(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// The config curl reads from stdin: the checked URL and the headers.
+pub fn curl_config(url: &CheckedUrl, headers: &[(String, String)]) -> Result<Vec<u8>, String> {
+    let mut cfg = format!("url = {}\n", quoted(&url.url));
+    for (name, value) in headers {
+        if !header_name_ok(name) || !single_line(value) {
+            return Err(format!("header '{name}' is not a single line"));
+        }
+        cfg.push_str(&format!(
+            "header = {}\n",
+            quoted(&format!("{name}: {value}"))
+        ));
+    }
+    Ok(cfg.into_bytes())
+}
+
+/// `curl -q -sS --fail --max-time 5 --max-filesize <cap> --proto <…> [extra…] -K -`, found on
+/// `base_path`.
+pub fn curl_command(
+    base_path: &OsString,
+    url: &CheckedUrl,
+    max_bytes: usize,
+    extra: &[&std::ffi::OsStr],
+) -> Result<Command, String> {
+    // curl comes from the daemon's PATH, while secret-tool is pinned to /usr/bin first: secret-tool
+    // is how every secret enters the daemon, so it must not be swappable. The daemon's PATH is the
+    // user's own (the user unit), anyone who can change it can already run code as the user, and
+    // a curl outside /usr/bin stays usable. Secrets reach curl only in its config on stdin, never
+    // argv. Shell commands run through the pinned /bin/sh (actions::SHELL).
+    let curl = paths::find_in(base_path, "curl").ok_or("curl is not installed")?;
+    let mut cmd = Command::new(curl);
+    cmd.args(["-q", "-sS", "--fail", "--max-time"])
+        .arg(TIMEOUT.as_secs().to_string())
+        .arg("--max-filesize")
+        .arg(max_bytes.to_string())
+        .arg("--proto")
+        .arg(if url.is_loopback() {
+            "=http,https"
+        } else {
+            "=https"
+        })
+        .args(extra)
+        .args(["-K", "-"]);
+    Ok(cmd)
+}
+
+/// Why curl failed, from its exit code.
+pub fn curl_error(code: Option<i32>, cap: usize) -> String {
+    match code {
+        Some(6) => "could not resolve the host".into(),
+        Some(7) => "could not connect".into(),
+        Some(22) => "the server returned an error".into(),
+        Some(28) => "timed out".into(),
+        Some(63) => format!("body over {}", size_text(cap)),
+        Some(c) => format!("curl failed (exit {c})"),
+        None => "curl was killed".into(),
+    }
+}
+
+/// Follow a dot path (`a.b.0`) into a JSON value.
+pub fn at_path<'a>(v: &'a Value, path: &str) -> Option<&'a Value> {
+    path.split('.').try_fold(v, |cur, p| match cur {
+        Value::Object(m) => m.get(p),
+        Value::Array(a) => a.get(p.parse::<usize>().ok()?),
+        _ => None,
+    })
+}
+
+impl HttpPlan {
+    /// Header values with secrets resolved: a `"secret:<name>"` value, or a template whose
+    /// secret inputs take their keyring values.
+    fn headers(&self, secrets: &Secrets) -> Result<Vec<(String, String)>, String> {
+        let mentions_secret = |tpl: &str| {
+            self.inputs
+                .iter()
+                .any(|(k, v)| secret_name(v).is_some() && tpl.contains(&format!("input.{k}")))
+        };
+        let mut inputs = self.inputs.clone();
+        if self.headers.iter().any(|(_, t)| mentions_secret(t)) {
+            for v in inputs.values_mut() {
+                *v = secrets.resolve(v)?;
+            }
+        }
+        let empty = Value::Object(Map::new());
+        let scope = Scope {
+            state: &empty,
+            input: &inputs,
+        };
+        self.headers
+            .iter()
+            .map(|(name, tpl)| {
+                let value = match secret_name(&Value::String(tpl.clone())) {
+                    Some(secret) => secrets.lookup(secret)?,
+                    None => render_str(tpl, &scope),
+                };
+                Ok((name.clone(), value))
+            })
+            .collect()
+    }
+
+    /// One request (blocking, on a worker thread).
+    pub fn run(&self, secrets: &Secrets, cancel: &AtomicBool) -> LiveOutcome {
+        match self.fetch(secrets, cancel) {
+            Ok(v) => super::shared::state(v),
+            Err(e) => LiveOutcome::Failed(e),
+        }
+    }
+
+    fn fetch(&self, secrets: &Secrets, cancel: &AtomicBool) -> Result<Value, String> {
+        let url = check_url(&self.url, &self.hosts)?;
+        let config = curl_config(&url, &self.headers(secrets)?)?;
+        let mut cmd = curl_command(&self.base_path, &url, BODY_CAP, &[])?;
+        let out = run_bounded_input(
+            &mut cmd,
+            TIMEOUT + Duration::from_secs(1),
+            BODY_CAP,
+            Some(cancel),
+            Some(config),
+        )?;
+        if out.timed_out {
+            return Err("timed out".into());
+        }
+        if !out.success() {
+            return Err(curl_error(out.status.and_then(|s| s.code()), BODY_CAP));
+        }
+        let body: Value =
+            serde_json::from_str(&out.stdout).map_err(|e| format!("bad JSON: {e}"))?;
+        let picked = match &self.path {
+            Some(p) => at_path(&body, p).ok_or_else(|| format!("no '{p}' in the response"))?,
+            None => &body,
+        };
+        Ok(match picked {
+            Value::Object(_) => picked.clone(),
+            other => Value::Object(Map::from_iter([("value".to_string(), other.clone())])),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn config_quotes_and_refuses_newlines() {
+        let url = check_url("https://a.test/x?q=\"1\"", &["a.test".into()]);
+        assert!(url.is_err(), "quotes are refused in URLs");
+        let url = check_url("https://a.test/x", &["a.test".into()]).unwrap();
+        let cfg = curl_config(&url, &[("X-A".into(), "va\\l\"ue".into())]).unwrap();
+        assert_eq!(
+            String::from_utf8(cfg).unwrap(),
+            "url = \"https://a.test:443/x\"\nheader = \"X-A: va\\\\l\\\"ue\"\n"
+        );
+        assert!(curl_config(&url, &[("X".into(), "a\nurl = x".into())]).is_err());
+        assert!(curl_config(&url, &[("Bad Name".into(), "x".into())]).is_err());
+    }
+
+    #[test]
+    fn dot_paths() {
+        let v = json!({"a": {"b": [10, {"c": 3}]}});
+        assert_eq!(at_path(&v, "a.b.1.c"), Some(&json!(3)));
+        assert_eq!(at_path(&v, "a.b.0"), Some(&json!(10)));
+        assert_eq!(at_path(&v, "a.x"), None);
+    }
+}

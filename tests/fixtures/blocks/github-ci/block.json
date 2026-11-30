@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "name": "github-ci",
+  "description": "Latest GitHub Actions run for a repo: green, red or running.",
+  "controls": ["key"],
+  "inputs": {
+    "repo":   { "type": "string", "required": true, "description": "owner/name" },
+    "branch": { "type": "string", "default": "main" }
+  },
+  "state": { "use": "program", "run": "./ci.sh", "args": ["{input.repo}", "{input.branch}"], "every": 120 },
+  "render": {
+    "title": "{input.repo|basename}",
+    "icon": "glyph:",
+    "value": "{state.text}",
+    "color": { "when": [ { "if": "state.status == 'failure'", "then": "urgent" },
+                         { "if": "state.status == 'success'", "then": "#2e7d4f" } ],
+               "else": "muted" }
+  },
+  "on": { "press": { "type": "command", "run": "xdg-open https://github.com/{input.repo}/actions" } },
+  "hosts": ["api.github.com"]
+}

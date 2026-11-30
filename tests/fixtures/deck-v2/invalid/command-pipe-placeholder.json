@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "decks": {
+    "FAKE0001": {
+      "pages": [
+        {
+          "name": "P",
+          "keys": {
+            "0": {
+              "action": {
+                "type": "command",
+                "run": "echo {input.x} | wc -c"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "_expect": "'|' at position 15: commands that use {…} values run without a shell: move pipes, redirects and variables into a script and pass values as arguments"
+}

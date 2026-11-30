@@ -1,0 +1,3 @@
+{"type":"s","data":"Paused"}
+{"type":"a{sv}","data":{"mpris:trackid":{"type":"o","data":"/org/mpris/MediaPlayer2/Track/2"},"xesam:album":{"type":"s","data":"Test Album"},"xesam:title":{"type":"s","data":"Quiet Song"},"xesam:artist":{"type":"as","data":["First Artist"]},"mpris:length":{"type":"x","data":193215986}}}
+{"type":"x","data":31622131}

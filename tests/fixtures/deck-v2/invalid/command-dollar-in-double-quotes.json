@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "decks": {
+    "FAKE0001": {
+      "pages": [
+        {
+          "name": "P",
+          "keys": {
+            "0": {
+              "action": {
+                "type": "command",
+                "run": "notify-send \"$USER\" {input.x}"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "_expect": "'$' inside double quotes at position 13"
+}

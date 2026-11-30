@@ -1,0 +1,22 @@
+{
+  "Elgato_Elgato_Facecam_TESTSERIAL": {
+    "name": "Elgato Facecam",
+    "usb": "/devices/pci0000:00/0000:00:00.0/usb1/1-1/1-1.2",
+    "controls": {
+      "brightness": 150,
+      "contrast": 5,
+      "saturation": 32,
+      "white_balance_automatic": 0,
+      "white_balance_temperature": 4600,
+      "sharpness": 3,
+      "auto_exposure": 1,
+      "exposure_time_absolute": 250,
+      "zoom_absolute": 1
+    },
+    "off": true
+  },
+  "Other_Camera_TESTSERIAL": {
+    "name": "Other Camera",
+    "controls": { "bogus name": 3, "brightness": "high", "contrast": 4 }
+  }
+}

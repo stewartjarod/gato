@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "decks": {
+    "FAKE0001": {
+      "pages": [
+        {
+          "name": "P",
+          "keys": {
+            "0": {
+              "label": "Q",
+              "source": {
+                "run": "awk '{print $1}' /proc/loadavg",
+                "every": 5
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "_expect": "source 'run': unknown placeholder '{print $1}' at position 5"
+}

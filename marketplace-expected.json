@@ -1,0 +1,4 @@
+{
+  "_note": "Capabilities the marketplace scanner reports for this plugin's committed HEAD, accepted knowingly. installer: setup.sh (opt-in, asks before each step). privilege: pkexec for the udev rule (setup.sh) and the webcam/prompter helpers. service-management: the systemd user unit packaging/gato-deck.service and systemctl calls in setup.sh and the prompter helper. package-manager: a help string in setup.sh that names pacman, and the prompter helper's omarchy pkg calls. No remote-build (the release download is a variable URL, verified by sha256 before install). tests/marketplace-preflight.mjs fails when a new capability appears.",
+  "acceptedCapabilities": ["installer", "privilege", "service-management", "package-manager"]
+}

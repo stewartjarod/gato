@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "decks": {
+    "FAKE0001": {
+      "pages": [
+        {
+          "name": "P",
+          "strip": {
+            "0": {
+              "on": {
+                "press": {
+                  "type": "back"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "_expect": "on 'press' is not an input of a strip (use tap, swipe-left, swipe-right)"
+}

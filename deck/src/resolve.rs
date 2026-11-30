@@ -1,0 +1,464 @@
+//! Resolve a configured control (inline v1 fields or a `use` block) into one shape, so the
+//! rest of the daemon draws and acts on a single `ResolvedControl`. A block that is missing,
+//! broken, for another control kind or given bad inputs is an `Err` for that control only; the
+//! caller shows `!` and reports `block-error`.
+//!
+//! Block state params are kept as written: `{input.*}` substitution and secret lookup happen
+//! when the source runs, not here.
+
+use crate::block::{check_inputs, BlockDef, BlockStore, ControlKind, StateSpec};
+use crate::config::{Action, DialCfg, KeyCfg, PedalCfg, StripCfg};
+use crate::template::Slot;
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+
+#[derive(Debug, Clone)]
+pub struct ResolvedControl {
+    /// The block name, when the control uses one.
+    pub block: Option<String>,
+    /// The block's inputs after defaults and type checks.
+    pub inputs: BTreeMap<String, Value>,
+    pub state: Option<StateSpec>,
+    pub render: BTreeMap<String, Slot>,
+    pub on: BTreeMap<String, Action>,
+    pub dir: Option<PathBuf>,
+    pub hosts: Vec<String>,
+    /// The script a `block` action runs (absolute, inside `dir`): the block's `act`, else its
+    /// program state's relative `run` (Ruling R4).
+    pub act: Option<PathBuf>,
+    /// The v1 key as configured (keys with no `use` only), so it can be drawn by the v1 renderer.
+    pub inline: Option<KeyCfg>,
+    /// The `icon` slot is the deck.json `icon` (a path the user typed), not the block's: its
+    /// `file:` paths are not scoped to the block (see [`crate::render::control_visual`]).
+    pub deck_icon: bool,
+}
+
+/// Per-control error text on failure.
+pub type Resolved = Result<ResolvedControl, String>;
+
+fn empty() -> ResolvedControl {
+    ResolvedControl {
+        block: None,
+        inputs: BTreeMap::new(),
+        state: None,
+        render: BTreeMap::new(),
+        on: BTreeMap::new(),
+        dir: None,
+        hosts: Vec::new(),
+        act: None,
+        inline: None,
+        deck_icon: false,
+    }
+}
+
+/// Add a control's own (deck.json) `on` entries: each must be an input of `kind`. They win over
+/// the block's and the v1 fields.
+fn add_on(
+    r: &mut ResolvedControl,
+    kind: ControlKind,
+    on: &BTreeMap<String, Action>,
+) -> Result<(), String> {
+    for (name, a) in on {
+        kind.check_input(name)?;
+        r.on.insert(name.clone(), a.clone());
+    }
+    Ok(())
+}
+
+fn kind_word(kind: ControlKind) -> &'static str {
+    match kind {
+        ControlKind::Key => "keys",
+        ControlKind::Dial => "dials",
+        ControlKind::Strip => "strips",
+        ControlKind::Pedal => "pedals",
+    }
+}
+
+fn gato_state(key: &str) -> StateSpec {
+    let mut params = Map::new();
+    params.insert("key".into(), json!(key));
+    StateSpec {
+        behavior: "gato".into(),
+        params,
+    }
+}
+
+fn fixed(map: &mut BTreeMap<String, Slot>, slot: &str, v: &Option<String>) {
+    if let Some(s) = v {
+        map.insert(slot.into(), Slot::Fixed(json!(s)));
+    }
+}
+
+fn put_on(on: &mut BTreeMap<String, Action>, name: &str, a: &Option<Action>) {
+    if let Some(a) = a {
+        on.insert(name.into(), a.clone());
+    }
+}
+
+/// Instantiate a block for a control: validate kind and inputs, copy its parts.
+fn from_block(
+    name: &str,
+    kind: ControlKind,
+    with: &BTreeMap<String, Value>,
+    store: &BlockStore,
+) -> Resolved {
+    let def: &BlockDef = store.get(name)?;
+    if !def.controls.contains(&kind) {
+        return Err(format!("block {name} is not for {}", kind_word(kind)));
+    }
+    let inputs = check_inputs(def, with).map_err(|e| format!("block {name}: {e}"))?;
+    // A block for several kinds lists inputs for each; keep the ones this control fires.
+    let on = def
+        .on
+        .iter()
+        .filter(|(event, _)| kind.inputs().contains(&event.as_str()))
+        .map(|(e, a)| (e.clone(), a.clone()))
+        .collect();
+    Ok(ResolvedControl {
+        block: Some(name.to_string()),
+        inputs,
+        state: def.state.clone(),
+        render: def.render.clone(),
+        on,
+        dir: Some(def.dir.clone()),
+        hosts: def.hosts.clone(),
+        act: act_script(def),
+        inline: None,
+        deck_icon: false,
+    })
+}
+
+/// The script a `block` action runs: `act`, else a program state's literal relative `run`
+/// (`./x.sh`, not a bare name looked up on PATH, a shell line or a template).
+fn act_script(def: &BlockDef) -> Option<PathBuf> {
+    // `./x.sh` and `x.sh` name the same file; keep the path free of `.` parts.
+    let inside = |rel: &str| -> PathBuf {
+        let rel: PathBuf = Path::new(rel)
+            .components()
+            .filter(|c| *c != Component::CurDir)
+            .collect();
+        def.dir.join(rel)
+    };
+    if let Some(act) = &def.act {
+        return Some(inside(act));
+    }
+    let state = def.state.as_ref().filter(|s| s.behavior == "program")?;
+    if state.params.get("shell").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let run = state.params.get("run")?.as_str()?;
+    let literal = !run.contains('{') && !run.contains('}');
+    let relative = run.contains('/') && !run.starts_with('/');
+    let contained = !run.split('/').any(|seg| seg == "..");
+    (literal && relative && contained).then(|| inside(run))
+}
+
+fn has_block_action(a: &Action) -> bool {
+    match a {
+        Action::Block { .. } => true,
+        Action::Toggle { then, r#else, .. } => has_block_action(then) || has_block_action(r#else),
+        Action::Sequence { steps } => steps.iter().any(has_block_action),
+        _ => false,
+    }
+}
+
+/// A `block` action needs a script to run (Ruling R4); without one the control is an error.
+fn check_block_actions(r: ResolvedControl) -> Resolved {
+    if r.act.is_none() && r.on.values().any(has_block_action) {
+        return Err(match &r.block {
+            Some(name) => format!(
+                "block {name} has a block action but no script: add \"act\" to its block.json"
+            ),
+            None => "a block action needs a control that uses a block".into(),
+        });
+    }
+    Ok(r)
+}
+
+pub fn resolve_key(k: &KeyCfg, store: &BlockStore) -> Resolved {
+    let mut r = match &k.use_block {
+        Some(name) => from_block(name, ControlKind::Key, &k.with, store)?,
+        None => {
+            let mut r = empty();
+            r.inline = Some(k.clone());
+            r.state = match (&k.source, &k.state_from) {
+                (Some(s), _) => {
+                    let mut params = Map::new();
+                    params.insert("run".into(), json!(s.run));
+                    params.insert("every".into(), json!(s.every));
+                    params.insert("mode".into(), json!("poll"));
+                    params.insert("shell".into(), json!(true));
+                    Some(StateSpec {
+                        behavior: "program".into(),
+                        params,
+                    })
+                }
+                (None, Some(key)) => Some(gato_state(key)),
+                (None, None) => None,
+            };
+            r
+        }
+    };
+    fixed(&mut r.render, "icon", &k.icon);
+    r.deck_icon = k.icon.is_some();
+    fixed(&mut r.render, "title", &k.label);
+    fixed(&mut r.render, "color", &k.color);
+    put_on(&mut r.on, "press", &k.action);
+    // v2 `on` entries win over the v1 `action`.
+    add_on(&mut r, ControlKind::Key, &k.on)?;
+    check_block_actions(r)
+}
+
+pub fn resolve_dial(d: &DialCfg, store: &BlockStore) -> Resolved {
+    let mut r = match &d.use_block {
+        Some(name) => from_block(name, ControlKind::Dial, &d.with, store)?,
+        None => {
+            let mut r = empty();
+            r.state = d.value_from.as_deref().map(gato_state);
+            r
+        }
+    };
+    fixed(&mut r.render, "title", &d.label);
+    put_on(&mut r.on, "cw", &d.cw);
+    put_on(&mut r.on, "ccw", &d.ccw);
+    put_on(&mut r.on, "press", &d.press);
+    put_on(&mut r.on, "release", &d.release);
+    add_on(&mut r, ControlKind::Dial, &d.on)?;
+    check_block_actions(r)
+}
+
+pub fn resolve_strip(s: &StripCfg, store: &BlockStore) -> Resolved {
+    let mut r = match &s.use_block {
+        Some(name) => from_block(name, ControlKind::Strip, &s.with, store)?,
+        None => {
+            let mut r = empty();
+            r.state = s.value_from.as_deref().map(gato_state);
+            r
+        }
+    };
+    fixed(&mut r.render, "title", &s.label);
+    add_on(&mut r, ControlKind::Strip, &s.on)?;
+    check_block_actions(r)
+}
+
+pub fn resolve_pedal(p: &PedalCfg, store: &BlockStore) -> Resolved {
+    let mut r = match &p.use_block {
+        Some(name) => from_block(name, ControlKind::Pedal, &p.with, store)?,
+        None => empty(),
+    };
+    put_on(&mut r.on, "press", &p.press);
+    put_on(&mut r.on, "release", &p.release);
+    add_on(&mut r, ControlKind::Pedal, &p.on)?;
+    check_block_actions(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn store() -> BlockStore {
+        BlockStore::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/blocks"))
+    }
+
+    fn cmd(run: &str) -> Action {
+        Action::Command { run: run.into() }
+    }
+
+    #[test]
+    fn inline_v1_key_maps_to_program_and_press() {
+        let k = KeyCfg {
+            icon: Some("mdi:x".into()),
+            label: Some("Hi".into()),
+            color: Some("#ff0000".into()),
+            action: Some(cmd("true")),
+            source: Some(crate::config::LiveSource {
+                run: "echo {}".into(),
+                every: 30,
+            }),
+            ..Default::default()
+        };
+        let r = resolve_key(&k, &store()).unwrap();
+        assert_eq!(r.block, None);
+        assert_eq!(r.render["icon"], Slot::Fixed(json!("mdi:x")));
+        assert_eq!(r.render["title"], Slot::Fixed(json!("Hi")));
+        assert_eq!(r.render["color"], Slot::Fixed(json!("#ff0000")));
+        assert_eq!(r.on["press"], cmd("true"));
+        let st = r.state.unwrap();
+        assert_eq!(st.behavior, "program");
+        assert_eq!(
+            Value::Object(st.params),
+            json!({"run": "echo {}", "every": 30, "mode": "poll", "shell": true})
+        );
+        assert_eq!(r.inline, Some(k));
+    }
+
+    #[test]
+    fn block_and_non_key_controls_have_no_inline() {
+        let k = KeyCfg {
+            use_block: Some("volume".into()),
+            ..Default::default()
+        };
+        assert!(resolve_key(&k, &store()).unwrap().inline.is_none());
+        assert!(resolve_dial(&DialCfg::default(), &store())
+            .unwrap()
+            .inline
+            .is_none());
+    }
+
+    #[test]
+    fn state_from_maps_to_gato_state() {
+        let k = KeyCfg {
+            state_from: Some("mic".into()),
+            ..Default::default()
+        };
+        let st = resolve_key(&k, &store()).unwrap().state.unwrap();
+        assert_eq!(st.behavior, "gato");
+        assert_eq!(Value::Object(st.params), json!({"key": "mic"}));
+
+        let d = DialCfg {
+            value_from: Some("vol".into()),
+            cw: Some(cmd("up")),
+            ..Default::default()
+        };
+        let r = resolve_dial(&d, &store()).unwrap();
+        assert_eq!(r.state.unwrap().params["key"], json!("vol"));
+        assert_eq!(r.on["cw"], cmd("up"));
+        let s = StripCfg {
+            value_from: Some("vol".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_strip(&s, &store()).unwrap().state.unwrap().behavior,
+            "gato"
+        );
+    }
+
+    #[test]
+    fn use_with_fills_defaults_and_overrides_label() {
+        let k = KeyCfg {
+            use_block: Some("volume".into()),
+            label: Some("Mic".into()),
+            with: [("target".to_string(), json!("source"))].into(),
+            on: [("press".to_string(), cmd("mine"))].into(),
+            ..Default::default()
+        };
+        let r = resolve_key(&k, &store()).unwrap();
+        assert_eq!(r.block.as_deref(), Some("volume"));
+        assert_eq!(r.inputs["target"], json!("source"));
+        assert_eq!(r.inputs["step"], json!(5));
+        assert_eq!(r.render["title"], Slot::Fixed(json!("Mic")));
+        assert!(r.render.contains_key("value"));
+        assert_eq!(r.on["press"], cmd("mine"));
+        // {input.*} stays unsubstituted until run time.
+        assert_eq!(r.state.unwrap().params["target"], json!("{input.target}"));
+        assert!(r.dir.is_some());
+    }
+
+    #[test]
+    fn v2_on_press_wins_over_action() {
+        let k = KeyCfg {
+            action: Some(cmd("old")),
+            on: [("press".to_string(), cmd("new"))].into(),
+            ..Default::default()
+        };
+        assert_eq!(resolve_key(&k, &store()).unwrap().on["press"], cmd("new"));
+    }
+
+    #[test]
+    fn on_inputs_are_checked_against_the_control_kind() {
+        let k = KeyCfg {
+            on: [("cw".to_string(), cmd("x"))].into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_key(&k, &store()).unwrap_err(),
+            "on 'cw' is not an input of a key (use press, release, hold, double)"
+        );
+        let s = StripCfg {
+            on: [("press".to_string(), cmd("x"))].into(),
+            ..Default::default()
+        };
+        assert!(resolve_strip(&s, &store()).unwrap_err().contains("strip"));
+        // A block's inputs for its other controls are left out, not an error.
+        let k = KeyCfg {
+            use_block: Some("volume".into()),
+            ..Default::default()
+        };
+        let r = resolve_key(&k, &store()).unwrap();
+        assert!(!r.on.contains_key("cw"));
+        let d = DialCfg {
+            use_block: Some("volume".into()),
+            ..Default::default()
+        };
+        assert!(resolve_dial(&d, &store()).unwrap().on.contains_key("cw"));
+    }
+
+    #[test]
+    fn missing_block_is_a_per_control_error() {
+        let k = KeyCfg {
+            use_block: Some("nope".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_key(&k, &store()).unwrap_err(),
+            "no block named nope"
+        );
+    }
+
+    #[test]
+    fn wrong_control_kind_is_an_error() {
+        let d = DialCfg {
+            use_block: Some("github-ci".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_dial(&d, &store()).unwrap_err(),
+            "block github-ci is not for dials"
+        );
+        let p = PedalCfg {
+            use_block: Some("volume".into()),
+            ..Default::default()
+        };
+        assert!(resolve_pedal(&p, &store()).is_err());
+    }
+
+    #[test]
+    fn block_actions_need_a_script() {
+        let block = Action::Block { input: None };
+        // github-ci has no `act`; its program state's `./ci.sh` is used.
+        let k = KeyCfg {
+            use_block: Some("github-ci".into()),
+            with: [("repo".to_string(), json!("a/b"))].into(),
+            on: [("press".to_string(), block.clone())].into(),
+            ..Default::default()
+        };
+        let r = resolve_key(&k, &store()).unwrap();
+        assert_eq!(r.act, Some(r.dir.clone().unwrap().join("ci.sh")));
+        // volume's state is native: no script, so a block action is an error, even nested.
+        let seq = Action::Sequence {
+            steps: vec![block.clone()],
+        };
+        let k = KeyCfg {
+            use_block: Some("volume".into()),
+            on: [("hold".to_string(), seq)].into(),
+            ..Default::default()
+        };
+        assert!(resolve_key(&k, &store()).unwrap_err().contains("act"));
+        let k = KeyCfg {
+            action: Some(block),
+            ..Default::default()
+        };
+        assert!(resolve_key(&k, &store()).is_err());
+    }
+
+    #[test]
+    fn bad_inputs_are_an_error() {
+        let k = KeyCfg {
+            use_block: Some("github-ci".into()),
+            ..Default::default()
+        };
+        assert!(resolve_key(&k, &store()).is_err());
+    }
+}

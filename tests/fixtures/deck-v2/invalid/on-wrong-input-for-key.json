@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "decks": {
+    "FAKE0001": {
+      "pages": [
+        {
+          "name": "P",
+          "keys": {
+            "0": {
+              "on": {
+                "cw": {
+                  "type": "back"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "_expect": "on 'cw' is not an input of a key (use press, release, hold, double)"
+}

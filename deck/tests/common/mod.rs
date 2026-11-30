@@ -1,0 +1,298 @@
+//! Shared helpers for the socket tests: a temp directory, a daemon on the fake deck, and a
+//! line-oriented client.
+
+// Each test binary uses its own subset of these helpers.
+#![allow(dead_code)]
+
+use elgato_streamdeck::info::Kind;
+use gato_deck::daemon::{self, Handle, Options};
+use gato_deck::device::{FakeEnumerator, RawInput};
+use gato_deck::sources::hyprland::Config;
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub const SERIAL: &str = "TEST0001";
+pub const WAIT: Duration = Duration::from_secs(8);
+
+/// Longest socket path the tests allow (the kernel limit is 108 bytes with the NUL; keep room).
+pub const MAX_SOCKET_PATH: usize = 100;
+
+/// A fresh folder for one test: `<tmp>/gato-deck-test-<prefix><pid>-<n>`, made with `create_dir`
+/// so an existing path is never reused. It lives under the system temp dir, not
+/// `CARGO_TARGET_TMPDIR`: a worktree's long target path pushed socket paths inside it past the
+/// 108-byte Unix socket limit. The `gato-deck-test-` prefix is what the orphan check looks for, so
+/// a folder a test forgets to remove is noticed.
+pub fn fresh_tmp(prefix: &str) -> TestDir {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let base = std::env::temp_dir();
+    loop {
+        let n = N.fetch_add(1, Ordering::SeqCst);
+        let dir = base.join(format!("gato-deck-test-{prefix}{}-{n}", std::process::id()));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return TestDir(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("{}: {e}", dir.display()),
+        }
+    }
+}
+
+/// A fresh folder under `CARGO_TARGET_TMPDIR` (inside the checkout, so under `$HOME`), for a
+/// test whose file must sit where the daemon's file scope allows. Never bind a socket here: the
+/// path can be too long.
+pub fn home_tmp(prefix: &str) -> TestDir {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::create_dir_all(base).unwrap();
+    loop {
+        let n = N.fetch_add(1, Ordering::SeqCst);
+        let dir = base.join(format!("{prefix}{}-{n}", std::process::id()));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return TestDir(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("{}: {e}", dir.display()),
+        }
+    }
+}
+
+/// A test's temp folder, removed (with everything in it) when the test ends, pass or fail.
+pub struct TestDir(PathBuf);
+
+impl std::ops::Deref for TestDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TestDir {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Panic unless `socket` is short enough to bind on every machine.
+pub fn assert_socket_path(socket: &Path) {
+    assert!(
+        socket.as_os_str().len() < MAX_SOCKET_PATH,
+        "socket path too long for a Unix socket ({} bytes): {}",
+        socket.as_os_str().len(),
+        socket.display()
+    );
+}
+
+/// Bind a listener for a fake daemon at `socket`, creating its folder (0700).
+pub fn bind_socket(socket: &Path) -> std::os::unix::net::UnixListener {
+    assert_socket_path(socket);
+    let dir = socket.parent().unwrap();
+    std::fs::create_dir_all(dir).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::os::unix::net::UnixListener::bind(socket).unwrap()
+}
+
+/// A fresh temp directory for one test (`name` only documents the call site; the folder name
+/// is short so the daemon's socket path inside it stays under [`MAX_SOCKET_PATH`]).
+pub fn temp_dir(_name: &str) -> TestDir {
+    fresh_tmp("d")
+}
+
+/// Start a daemon with one fake deck. Returns the handle, the socket path, the fake's output
+/// directory (`<out>/<serial>/` holds the images) and the input injector.
+pub fn start_daemon(
+    dir: &Path,
+    kind: Kind,
+    config: Option<&str>,
+) -> (Handle, PathBuf, PathBuf, Sender<RawInput>) {
+    start_daemon_with_blocks(dir, kind, config, &dir.join("blocks"))
+}
+
+/// [`start_daemon`] with an explicit blocks folder.
+pub fn start_daemon_with_blocks(
+    dir: &Path,
+    kind: Kind,
+    config: Option<&str>,
+    blocks: &Path,
+) -> (Handle, PathBuf, PathBuf, Sender<RawInput>) {
+    start_daemon_full(dir, kind, config, blocks, None)
+}
+
+/// [`start_daemon_with_blocks`] with a Hyprland event socket.
+pub fn start_daemon_full(
+    dir: &Path,
+    kind: Kind,
+    config: Option<&str>,
+    blocks: &Path,
+    hyprland: Option<Config>,
+) -> (Handle, PathBuf, PathBuf, Sender<RawInput>) {
+    let cfg_dir = dir.join("cfg");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    let config_path = cfg_dir.join("deck.json");
+    if let Some(text) = config {
+        std::fs::write(&config_path, text).unwrap();
+    }
+    let out = dir.join("out");
+    let socket = dir.join("gato").join("deck.sock");
+    assert_socket_path(&socket);
+    let (enumerator, inputs) = FakeEnumerator::new(kind, SERIAL, out.clone());
+    let handle = daemon::spawn(Options {
+        socket: socket.clone(),
+        config: config_path,
+        blocks: blocks.to_path_buf(),
+        enumerator: Box::new(enumerator),
+        watch_lock: false,
+        watch_hotplug: false,
+        hyprland,
+    })
+    .expect("daemon starts");
+    (handle, socket, out.join(SERIAL), inputs)
+}
+
+/// A client connected to the daemon socket. Events are read on a thread and queued.
+pub struct Client {
+    stream: UnixStream,
+    queue: Receiver<Value>,
+    pending: Vec<Value>,
+}
+
+impl Client {
+    pub fn connect(socket: &Path) -> Client {
+        let deadline = Instant::now() + WAIT;
+        let stream = loop {
+            match UnixStream::connect(socket) {
+                Ok(s) => break s,
+                Err(e) if Instant::now() < deadline => {
+                    let _ = e;
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(e) => panic!("connect {}: {e}", socket.display()),
+            }
+        };
+        let reader = stream.try_clone().unwrap();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(reader).lines() {
+                let Ok(line) = line else { break };
+                if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                    if tx.send(v).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        Client {
+            stream,
+            queue: rx,
+            pending: Vec::new(),
+        }
+    }
+
+    /// Close the connection (both directions), as a client that quits would.
+    pub fn close(self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+
+    pub fn send(&mut self, line: &str) {
+        self.stream.write_all(line.as_bytes()).unwrap();
+        self.stream.write_all(b"\n").unwrap();
+    }
+
+    /// Wait for an event matching `pred`. Non-matching events stay queued for later calls.
+    pub fn expect(&mut self, what: &str, pred: impl Fn(&Value) -> bool) -> Value {
+        if let Some(i) = self.pending.iter().position(&pred) {
+            return self.pending.remove(i);
+        }
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.queue.recv_timeout(left) {
+                Ok(v) if pred(&v) => return v,
+                Ok(v) => self.pending.push(v),
+                Err(_) => panic!(
+                    "timed out waiting for {what}; other events: {:?}",
+                    self.pending
+                ),
+            }
+        }
+    }
+
+    /// Wait until no event matches `pred` for `quiet` (used for "nothing is sent" checks).
+    pub fn none_matching(&mut self, quiet: Duration, pred: impl Fn(&Value) -> bool) -> bool {
+        let deadline = Instant::now() + quiet;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            match self.queue.recv_timeout(left) {
+                Ok(v) if pred(&v) => return false,
+                Ok(v) => self.pending.push(v),
+                Err(_) => break,
+            }
+        }
+        true
+    }
+}
+
+pub fn is_event(name: &'static str) -> impl Fn(&Value) -> bool {
+    move |v: &Value| v["ev"] == name
+}
+
+pub fn deck_connected(v: &Value) -> bool {
+    v["ev"] == "devices"
+        && v["devices"].as_array().is_some_and(|d| {
+            d.iter()
+                .any(|x| x["serial"] == SERIAL && x["connected"] == true)
+        })
+}
+
+/// Poll `cond` until it holds or the test times out.
+pub fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
+    let deadline = Instant::now() + WAIT;
+    while Instant::now() < deadline {
+        if cond() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+/// The `gato` command: the daemon binary run with `argv[0]` set to `gato`, in a sandbox where
+/// `HOME`, `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR` are folders under `home` and `PATH` is `path`
+/// (an empty string means no program is found). `GATO_TEST=1` is set.
+pub fn gato_command(home: &Path, path: &str) -> std::process::Command {
+    use std::os::unix::process::CommandExt;
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_gato-deck"));
+    cmd.arg0("gato")
+        .env_clear()
+        .env("PATH", path)
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_RUNTIME_DIR", home.join("run"))
+        // The test hooks (GATO_TEST_SECRET_TOOL_PATH, a file:// GATO_GIT_BASE) count only with
+        // GATO_TEST=1; a test about their refusal removes it.
+        .env("GATO_TEST", "1");
+    cmd
+}
+
+/// Run a `gato` command; returns (exit status, stdout, stderr).
+pub fn run_gato(cmd: &mut std::process::Command) -> (i32, String, String) {
+    let out = cmd.output().unwrap();
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}

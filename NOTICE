@@ -1,0 +1,124 @@
+NOTICE
+
+Gato (stewartjarod.gato) is released under the MIT License (see LICENSE).
+
+Third-party code
+================
+
+Gato contains code ported or adapted from three MIT-licensed Omarchy plugins and from the Omarchy plugin
+marketplace's catalog builder. Files that were ported
+carry a "Ported from <id> <version>" header. The upstream copyright notices and license texts are
+reproduced below, as the MIT License requires.
+
+1. io.github.milofax.keylights 1.4.4 (Key Lights). Lights* QML files, LightsModel.js, bin/gato-keylight
+
+MIT License
+
+Copyright (c) 2026 Milofax
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+2. io.github.phil-bowens.camera-tuning 1.0.0 (Camera tuning). Camera* QML files, CameraModel.js, bin/gato-webcam
+
+MIT License
+
+Copyright (c) 2026 Phil Bowens
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+3. io.github.dominicboettger.prompter 0.9.3 (Prompter). Prompter* QML files, TeleprompterOverlay.qml, PrompterModel.js, bin/gato-prompter-*
+
+MIT License
+
+Copyright (c) 2026 Dominic Boettger
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+4. The Omarchy plugin marketplace (omacom/omarchy-plugin-marketplace), scripts/build-catalog.mjs. The listing rules
+   in tests/marketplace-preflight.mjs are a port of it. The scanner itself is fetched at test time and is not part of
+   this repository.
+
+MIT License
+
+Copyright (c) 2026 HANCORE
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Dependencies of the release binary
+==================================
+
+The Stream Deck daemon (deck/, crate gato-deck) depends on Rust crates that Cargo fetches at build time. They
+are not copied into this repository, but the GitHub release binary `gato-deck-x86_64` links them statically.
+Every release therefore ships a `THIRD_PARTY_LICENSES` file next to the binary. It lists the crates of the locked dependency
+set for Linux (deck/Cargo.lock; this may include build-only crates) with their version, license expression and
+license text, and is produced by `scripts/third-party-licenses.sh`. `scripts/release.sh --pin` refuses a release
+that lacks it. Among them:
+
+- elgato-streamdeck 0.14, Mozilla Public License 2.0. https://crates.io/crates/elgato-streamdeck
+
+Runtime tools (avahi, curl, jq, v4l-utils, wl-mirror, slurp, hidapi and others) are separate programs that
+the plugin calls. They are not redistributed.

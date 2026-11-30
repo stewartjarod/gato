@@ -1,0 +1,2 @@
+lsusb line (scrubbed, synthetic):
+Bus 006 Device 018: ID 0fd9:0078 Elgato Systems GmbH USB3-REQUIRED-FOR-FACECAM

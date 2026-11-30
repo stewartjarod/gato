@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "name": "http-json",
+  "description": "One field of a JSON API, fetched every few minutes.",
+  "controls": [
+    "key"
+  ],
+  "inputs": {
+    "token": {
+      "type": "string",
+      "required": true,
+      "description": "secret:<name> holding a bearer token"
+    }
+  },
+  "state": {
+    "use": "http",
+    "url": "https://api.github.com/rate_limit",
+    "path": "resources.core",
+    "every": 300,
+    "headers": {
+      "Authorization": "Bearer {input.token}",
+      "Accept": "application/json"
+    }
+  },
+  "render": {
+    "title": "API",
+    "value": "{state.remaining}"
+  },
+  "on": {},
+  "hosts": [
+    "api.github.com"
+  ]
+}

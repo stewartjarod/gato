@@ -1,0 +1,479 @@
+//! Process tests for the native state behaviors: `file` (shared watcher), `http` (curl with its
+//! config on stdin), `pipewire` and `mpris` (one shared monitor child each) and cover art.
+//! Nothing here reads the live desktop: monitors are fake scripts replaying captured fixtures.
+
+mod common;
+
+use gato_deck::daemon::Ev;
+use gato_deck::render::LiveOutcome;
+use gato_deck::scope::parse_url;
+use gato_deck::sources::{art, SourceHub, SourceKey, SourceSpec};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, Instant};
+
+// ------------------------------------------------------------------ helpers
+
+fn temp_dir(tag: &str) -> common::TestDir {
+    let dir = common::home_tmp(&format!("n{tag}-"));
+    std::fs::create_dir(dir.join("bin")).unwrap();
+    dir
+}
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures")
+}
+
+fn write_script(path: &Path, body: &str) {
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// PATH for the hub: the test's `bin` dir first, then the real PATH.
+fn test_path(dir: &Path) -> std::ffi::OsString {
+    let mut p = dir.join("bin").into_os_string();
+    p.push(":");
+    p.push(std::env::var_os("PATH").unwrap_or_default());
+    p
+}
+
+fn spec(behavior: &str, dir: &Path, params: Value, hosts: &[&str]) -> SourceSpec {
+    let Value::Object(params) = params else {
+        panic!("params must be an object")
+    };
+    SourceSpec {
+        behavior: behavior.into(),
+        params,
+        dir: Some(dir.to_path_buf()),
+        env: Vec::new(),
+        hosts: hosts.iter().map(|h| h.to_string()).collect(),
+        inputs: BTreeMap::new(),
+    }
+}
+
+fn hub_for(dir: &Path) -> (SourceHub, Receiver<Ev>) {
+    let (tx, rx) = channel();
+    let mut hub = SourceHub::with_path(tx, test_path(dir));
+    hub.set_art_dir(dir.join("art"));
+    (hub, rx)
+}
+
+fn want(hub: &mut SourceHub, specs: &[&SourceSpec]) -> Vec<SourceKey> {
+    let keys: Vec<SourceKey> = specs.iter().map(|s| s.key()).collect();
+    let wanted: HashSet<SourceKey> = keys.iter().cloned().collect();
+    let map: HashMap<SourceKey, SourceSpec> =
+        specs.iter().map(|s| (s.key(), (*s).clone())).collect();
+    hub.want(wanted, map);
+    hub.tick(Instant::now());
+    keys
+}
+
+/// Wait for a source event for `key` whose outcome satisfies `ok`; returns it.
+fn wait_for(
+    rx: &Receiver<Ev>,
+    key: &SourceKey,
+    wait: Duration,
+    ok: impl Fn(&LiveOutcome) -> bool,
+) -> Option<LiveOutcome> {
+    let deadline = Instant::now() + wait;
+    loop {
+        let left = deadline.checked_duration_since(Instant::now())?;
+        match rx.recv_timeout(left) {
+            Ok(Ev::Source { key: k, outcome }) if &k == key && ok(&outcome) => {
+                return Some(outcome)
+            }
+            Ok(_) => continue,
+            Err(_) => return None,
+        }
+    }
+}
+
+/// The first state each key reports, in whatever order a shared monitor sends them.
+fn first_states(
+    rx: &Receiver<Ev>,
+    keys: &[SourceKey],
+    wait: Duration,
+) -> HashMap<SourceKey, Value> {
+    let mut first: HashMap<SourceKey, Value> = HashMap::new();
+    let deadline = Instant::now() + wait;
+    while keys.iter().any(|k| !first.contains_key(k)) {
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .unwrap_or_else(|| panic!("initial states missing: {first:?}"));
+        if let Ok(Ev::Source { key, outcome }) = rx.recv_timeout(left) {
+            if let Some(d) = data(&outcome) {
+                first.entry(key).or_insert_with(|| d.clone());
+            }
+        }
+    }
+    first
+}
+
+fn data(o: &LiveOutcome) -> Option<&Value> {
+    match o {
+        LiveOutcome::Ok(r) => r.data.as_ref(),
+        LiveOutcome::Failed(_) => None,
+    }
+}
+
+fn failed(o: &LiveOutcome) -> Option<&str> {
+    match o {
+        LiveOutcome::Failed(m) => Some(m),
+        LiveOutcome::Ok(_) => None,
+    }
+}
+
+/// Serve `body` (with `content_type`) to every connection on 127.0.0.1; returns the port.
+fn serve(body: Vec<u8>, content_type: &'static str) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            let body = body.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = s.write_all(head.as_bytes());
+                let _ = s.write_all(&body);
+            });
+        }
+    });
+    port
+}
+
+// ------------------------------------------------------------------ file
+
+#[test]
+fn file_source_follows_atomic_replace() {
+    let dir = temp_dir("file");
+    let state = dir.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let target = state.join("mode.json");
+    std::fs::write(&target, r#"{"mode": "one"}"#).unwrap();
+    let (mut hub, rx) = hub_for(&dir);
+    let s = spec(
+        "file",
+        &dir,
+        json!({"path": target.to_str().unwrap(), "format": "json"}),
+        &[],
+    );
+    let key = &want(&mut hub, &[&s])[0];
+    let first =
+        wait_for(&rx, key, Duration::from_secs(3), |o| data(o).is_some()).expect("initial read");
+    assert_eq!(data(&first).unwrap()["mode"], "one");
+
+    // Atomic replace: write a temp file next to it and rename over the target.
+    let tmp = state.join(".mode.json.tmp");
+    std::fs::write(&tmp, r#"{"mode": "two"}"#).unwrap();
+    std::fs::rename(&tmp, &target).unwrap();
+    wait_for(&rx, key, Duration::from_secs(3), |o| {
+        data(o).is_some_and(|d| d["mode"] == "two")
+    })
+    .expect("follows the replace");
+
+    // Over 64 KiB is an error, not a truncation.
+    std::fs::write(&tmp, format!("{{\"x\": \"{}\"}}", "a".repeat(70 * 1024))).unwrap();
+    std::fs::rename(&tmp, &target).unwrap();
+    let big = wait_for(&rx, key, Duration::from_secs(3), |o| failed(o).is_some())
+        .expect("over-cap error");
+    assert!(failed(&big).unwrap().contains("KiB"), "{big:?}");
+}
+
+#[test]
+fn file_source_refuses_private_paths() {
+    let dir = temp_dir("file-scope");
+    let (mut hub, rx) = hub_for(&dir);
+    let s = spec("file", &dir, json!({"path": "~/.ssh/id_ed25519"}), &[]);
+    let key = &want(&mut hub, &[&s])[0];
+    let out = wait_for(&rx, key, Duration::from_secs(2), |_| true).expect("an outcome");
+    assert!(failed(&out).is_some(), "{out:?}");
+}
+
+// ------------------------------------------------------------------ http
+
+#[test]
+fn http_rejects_unlisted_host_and_caps_body() {
+    let dir = temp_dir("http");
+    // Valid JSON over the cap, so only the cap can make it fail.
+    let big_json = format!("{{\"x\": \"{}\"}}", "a".repeat(300 * 1024)).into_bytes();
+    let port = serve(big_json, "application/json");
+    let (mut hub, rx) = hub_for(&dir);
+    let url = format!("http://127.0.0.1:{port}/big");
+    let unlisted = spec(
+        "http",
+        &dir,
+        json!({"url": url, "every": 10}),
+        &["example.test"],
+    );
+    let big = spec(
+        "http",
+        &dir,
+        json!({"url": url, "every": 10}),
+        &["127.0.0.1"],
+    );
+    let keys = want(&mut hub, &[&unlisted, &big]);
+    let out = wait_for(&rx, &keys[0], Duration::from_secs(3), |_| true).expect("refused");
+    assert!(
+        failed(&out).unwrap().contains("not in the block's hosts"),
+        "{out:?}"
+    );
+    let out = wait_for(&rx, &keys[1], Duration::from_secs(8), |_| true).expect("capped");
+    let msg = failed(&out).unwrap_or_else(|| panic!("300 KiB must fail: {out:?}"));
+    assert!(msg.contains("256 KiB"), "{msg}");
+
+    // A small body is parsed, and `path` picks a field.
+    let port = serve(br#"{"a": {"b": {"left": 7}}}"#.to_vec(), "application/json");
+    let ok = spec(
+        "http",
+        &dir,
+        json!({"url": format!("http://127.0.0.1:{port}/x"), "path": "a.b"}),
+        &["127.0.0.1"],
+    );
+    let key = &want(&mut hub, &[&ok])[0];
+    let out = wait_for(&rx, key, Duration::from_secs(8), |_| true).expect("fetched");
+    assert_eq!(data(&out), Some(&json!({"left": 7})), "{out:?}");
+}
+
+#[test]
+fn http_does_not_follow_redirects() {
+    let dir = temp_dir("http-302");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = std::sync::Arc::new(AtomicU64::new(0));
+    let counter = hits.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            counter.fetch_add(1, Ordering::SeqCst);
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let _ = s.write_all(
+                b"HTTP/1.1 302 Found\r\nLocation: http://unlisted.test/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    let (mut hub, rx) = hub_for(&dir);
+    let s = spec(
+        "http",
+        &dir,
+        json!({"url": format!("http://127.0.0.1:{port}/moved")}),
+        &["127.0.0.1"],
+    );
+    let key = &want(&mut hub, &[&s])[0];
+    let out = wait_for(&rx, key, Duration::from_secs(8), |_| true).expect("ran");
+    assert!(
+        failed(&out).is_some(),
+        "a redirect is not a result: {out:?}"
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "no second request");
+}
+
+#[test]
+fn http_secret_header_not_on_argv() {
+    let dir = temp_dir("http-secret");
+    let bin = dir.join("bin");
+    write_script(
+        &bin.join("secret-tool"),
+        r#"[ "$1 $2 $3" = "lookup gato api" ] && printf 'hunter2-token\n'"#,
+    );
+    // A fake curl: records its argv and stdin, prints a JSON body.
+    write_script(
+        &bin.join("curl"),
+        &format!(
+            r#"printf '%s\n' "$@" > "{0}/argv"; cat > "{0}/stdin"; printf '{{"ok": true}}'"#,
+            dir.display()
+        ),
+    );
+    let (mut hub, rx) = hub_for(&dir);
+    let mut s = spec(
+        "http",
+        &dir,
+        json!({
+            "url": "https://api.example.test/v1?q=1",
+            "headers": {"Authorization": "Bearer {input.token}", "X-Raw": "secret:api"}
+        }),
+        &["api.example.test"],
+    );
+    s.inputs.insert("token".into(), json!("secret:api"));
+    let key = &want(&mut hub, &[&s])[0];
+    let out = wait_for(&rx, key, Duration::from_secs(5), |_| true).expect("ran");
+    assert_eq!(data(&out), Some(&json!({"ok": true})), "{out:?}");
+    let argv = std::fs::read_to_string(dir.join("argv")).unwrap();
+    let stdin = std::fs::read_to_string(dir.join("stdin")).unwrap();
+    assert!(!argv.contains("hunter2"), "secret on argv: {argv}");
+    assert!(
+        !argv.contains("api.example.test"),
+        "url belongs in the config: {argv}"
+    );
+    assert!(
+        argv.lines().next() == Some("-q"),
+        "-q first (no ~/.curlrc): {argv}"
+    );
+    for flag in [
+        "--max-time",
+        "--max-filesize",
+        "--proto",
+        "=https",
+        "-K",
+        "-",
+    ] {
+        assert!(argv.lines().any(|l| l == flag), "{flag} missing: {argv}");
+    }
+    assert!(
+        stdin.contains("header = \"Authorization: Bearer hunter2-token\""),
+        "{stdin}"
+    );
+    assert!(
+        stdin.contains("header = \"X-Raw: hunter2-token\""),
+        "{stdin}"
+    );
+    assert!(
+        stdin.contains("url = \"https://api.example.test:443/v1?q=1\""),
+        "{stdin}"
+    );
+}
+
+// ------------------------------------------------------------------ pipewire
+
+#[test]
+fn pipewire_monitor_is_shared_and_follows_changes() {
+    let dir = temp_dir("pw");
+    let fx = fixtures().join("pw-dump");
+    write_script(
+        &dir.join("bin/pw-dump"),
+        &format!(
+            r#"echo x >> "{dir}/spawns"; cat "{fx}/initial.json"; sleep 1; cat "{fx}/mute-change.json"; exec sleep 60"#,
+            dir = dir.display(),
+            fx = fx.display()
+        ),
+    );
+    let (mut hub, rx) = hub_for(&dir);
+    let sink = spec("pipewire", &dir, json!({"target": "sink"}), &[]);
+    let source = spec("pipewire", &dir, json!({"target": "source"}), &[]);
+    let keys = want(&mut hub, &[&sink, &source]);
+    let first = first_states(&rx, &keys, Duration::from_secs(3));
+    assert_eq!(
+        first[&keys[0]],
+        json!({"volume": 30, "muted": false, "name": "Built-in Audio Analog Stereo"})
+    );
+    assert_eq!(
+        first[&keys[1]],
+        json!({"volume": 100, "muted": false, "name": "USB Microphone Mono"})
+    );
+    wait_for(&rx, &keys[1], Duration::from_secs(3), |o| {
+        data(o).is_some_and(|d| d["muted"] == true)
+    })
+    .expect("mute change");
+    let spawns = std::fs::read_to_string(dir.join("spawns")).unwrap();
+    assert_eq!(spawns.lines().count(), 1, "one shared pw-dump");
+}
+
+// ------------------------------------------------------------------ mpris
+
+#[test]
+fn mpris_source_reads_players_over_busctl() {
+    let dir = temp_dir("mpris");
+    let fx = fixtures().join("mpris");
+    write_script(
+        &dir.join("bin/busctl"),
+        &format!(
+            r#"case "$*" in
+  *monitor*) echo x >> "{dir}/monitors"; exec sleep 60 ;;
+  *ListNames*) printf '{{"type":"as","data":[["org.freedesktop.DBus","org.mpris.MediaPlayer2.quiet","org.mpris.MediaPlayer2.loud.instance_1"]]}}\n' ;;
+  *MediaPlayer2.quiet*) cat "{fx}/paused.jsonl" ;;
+  *MediaPlayer2.loud*) cat "{fx}/playing.jsonl" ;;
+  *) exit 1 ;;
+esac"#,
+            dir = dir.display(),
+            fx = fx.display()
+        ),
+    );
+    // No network in tests: curl fails as if the host did not resolve.
+    write_script(
+        &dir.join("bin/curl"),
+        &format!(r#"echo x >> "{}/curls"; exit 6"#, dir.display()),
+    );
+    let (mut hub, rx) = hub_for(&dir);
+    let active = spec("mpris", &dir, json!({"player": "active"}), &[]);
+    let quiet = spec("mpris", &dir, json!({"player": "quiet"}), &[]);
+    let keys = want(&mut hub, &[&active, &quiet]);
+    let first = first_states(&rx, &keys, Duration::from_secs(5));
+    let a = &first[&keys[0]];
+    assert_eq!(a["title"], "Loud Song");
+    assert_eq!(a["artist"], "Band One, Band Two");
+    assert_eq!(a["status"], "Playing");
+    assert_eq!(a["length"], 240);
+    assert_eq!(a["position"], 61);
+    assert!(
+        a.get("art").is_none(),
+        "the fake curl fails, so no art: {a}"
+    );
+    // Art from any host is tried (once: the failure is remembered).
+    let curls = std::fs::read_to_string(dir.join("curls")).unwrap_or_default();
+    assert_eq!(curls.lines().count(), 1, "{curls}");
+    assert_eq!(first[&keys[1]]["title"], "Quiet Song");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("monitors"))
+            .unwrap()
+            .lines()
+            .count(),
+        1,
+        "one shared busctl monitor"
+    );
+}
+
+#[test]
+fn art_download_checks_signature() {
+    let dir = temp_dir("art");
+    let cache = dir.join("cache");
+    let path = test_path(&dir);
+
+    // The test server is plain http on loopback, which the art policy refuses, so downloads go
+    // through `fetch_unchecked_for_tests` (the policy itself is unit-tested in art.rs).
+    let fetch = |url: &str| art::fetch_unchecked_for_tests(&parse_url(url).unwrap(), &path, &cache);
+    let port = serve(b"<html>not an image</html>".to_vec(), "text/html");
+    let url = format!("http://127.0.0.1:{port}/a.png");
+    assert_eq!(fetch(&url), None);
+
+    let encode = |w: u32, h: u32| {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(w, h)
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    };
+    // A tiny file that would decode to a huge picture is refused before it is cached.
+    let port = serve(encode(1025, 1), "image/png");
+    let url = format!("http://127.0.0.1:{port}/huge.png");
+    assert_eq!(fetch(&url), None);
+
+    let png = encode(16, 16);
+    let port = serve(png.clone(), "image/png");
+    let url = format!("http://127.0.0.1:{port}/b.png");
+    // The daemon's path refuses this URL (plain http to loopback) without fetching it.
+    assert_eq!(art::fetch(&url, &path, &cache), None);
+    let got = fetch(&url).expect("png accepted");
+    assert!(got.starts_with(&cache), "{got:?}");
+    assert_eq!(std::fs::read(&got).unwrap(), png);
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&got), 0o600);
+    assert_eq!(mode(&cache), 0o700);
+    assert_eq!(
+        art::fetch("http://art.example.test/c.png", &path, &cache),
+        None
+    );
+    // Nothing but finished images is left in the cache folder.
+    let names: Vec<_> = std::fs::read_dir(&cache).unwrap().flatten().collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+}

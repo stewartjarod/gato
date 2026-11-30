@@ -1,0 +1,100 @@
+{
+  "version": 2,
+  "decks": {
+    "FAKE0001": {
+      "pages": [
+        {
+          "name": "P",
+          "keys": {
+            "0": {
+              "use": "clock",
+              "with": {
+                "zone": "UTC",
+                "n": 3
+              },
+              "on": {
+                "press": {
+                  "type": "block",
+                  "input": "x"
+                },
+                "hold": {
+                  "type": "sequence",
+                  "steps": [
+                    {
+                      "type": "command",
+                      "run": "notify-send {input.zone}"
+                    },
+                    {
+                      "type": "wait",
+                      "ms": 500
+                    },
+                    {
+                      "type": "back"
+                    }
+                  ]
+                }
+              }
+            },
+            "1": {
+              "label": "Mute",
+              "action": {
+                "type": "toggle",
+                "if": "state.muted == true",
+                "then": {
+                  "type": "command",
+                  "run": "echo {input.a|default:'x'} {input.b}"
+                },
+                "else": {
+                  "type": "hotkey",
+                  "keys": "SUPER, M"
+                }
+              }
+            },
+            "2": {
+              "label": "Literal",
+              "action": {
+                "type": "command",
+                "run": "awk '{{print $1}}' /dev/null"
+              }
+            },
+            "3": {
+              "label": "Quoted",
+              "action": {
+                "type": "command",
+                "run": "notify-send 'Now: {input.x}' \"a \\\"b\\\"\" {input.x}"
+              }
+            }
+          },
+          "apps": [
+            "firefox",
+            "org.gnome.Nautilus"
+          ],
+          "dials": {
+            "0": {
+              "use": "volume",
+              "with": {
+                "step": 5
+              }
+            }
+          },
+          "strip": {
+            "0": {
+              "use": "volume"
+            }
+          },
+          "pedals": {
+            "0": {
+              "use": "push-to-talk",
+              "on": {
+                "press": {
+                  "type": "command",
+                  "run": "true"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "name": "now-playing",
+  "description": "What an MPRIS player is playing, with its cover art.",
+  "controls": [
+    "key",
+    "strip"
+  ],
+  "inputs": {
+    "player": {
+      "type": "string",
+      "default": "active",
+      "description": "active, or a bus name suffix such as spotify"
+    }
+  },
+  "state": {
+    "use": "mpris",
+    "player": "{input.player}"
+  },
+  "render": {
+    "icon": "file:{state.art}|glyph:󰝚",
+    "title": "{state.artist}",
+    "caption": "{state.title}",
+    "color": {
+      "when": [
+        {
+          "if": "state.status == 'Playing'",
+          "then": "accent"
+        }
+      ],
+      "else": "muted"
+    }
+  },
+  "on": {}
+}

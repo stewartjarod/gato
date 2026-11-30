@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "id": "stewartjarod.gato",
+  "name": "Gato",
+  "version": "0.2.1",
+  "author": "stewartjarod",
+  "license": "MIT",
+  "description": "One control center for Elgato gear: Key Lights, Facecam, Prompter and Stream Deck.",
+  "kinds": [
+    "panel",
+    "bar-widget",
+    "service"
+  ],
+  "entryPoints": {
+    "panel": "App.qml",
+    "barWidget": "Widget.qml",
+    "service": "Service.qml"
+  },
+  "keepLoaded": true,
+  "barWidget": {
+    "displayName": "Gato",
+    "description": "One control center for Elgato gear: Key Lights, Facecam, Prompter and Stream Deck.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "aliases": [
+      "elgato",
+      "gato",
+      "lights",
+      "prompter",
+      "streamdeck",
+      "camera"
+    ]
+  }
+}

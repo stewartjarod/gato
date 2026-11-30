@@ -1,0 +1,3 @@
+/dev/video0|obs|1234,1000,999
+bad line
+/dev/video2|firefox|4321,1,3

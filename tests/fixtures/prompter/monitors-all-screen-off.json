@@ -1,0 +1,5 @@
+[
+  {"id": 0, "name": "DP-3", "description": "Example Corp Monitor 000001", "make": "Example Corp", "model": "Monitor 27", "serial": "SCRUB000001", "width": 3840, "height": 2160, "x": 0, "y": 450, "scale": 1.25, "disabled": false, "focused": false},
+  {"id": 1, "name": "HDMI-A-1", "description": "Example Corp Monitor 000002", "make": "Example Corp", "model": "Monitor 24", "serial": "SCRUB000002", "width": 1920, "height": 1080, "x": 3072, "y": 1098, "scale": 1, "disabled": false, "focused": true},
+  {"id": 2, "name": "DVI-I-2", "description": "IDI Elgato Prom. 0x00000001", "make": "IDI", "model": "Elgato Prom.", "serial": "0x00000001", "width": 0, "height": 0, "x": -1, "y": -1, "scale": 1, "disabled": true, "focused": false}
+]

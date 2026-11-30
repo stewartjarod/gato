@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "decks": {
+    "FAKE0001": {
+      "pages": [
+        {
+          "name": "P",
+          "keys": {
+            "0": {
+              "action": {
+                "type": "command",
+                "run": "{input.tool} --version"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "_expect": "a {…} value cannot choose the program"
+}

@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "name": "bad-input",
+  "description": "Fixture with an input of an unknown type.",
+  "controls": ["key"],
+  "inputs": { "level": { "type": "integer" } },
+  "render": { "title": "Bad" },
+  "on": {}
+}

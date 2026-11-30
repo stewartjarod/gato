@@ -1,0 +1,67 @@
+# Gato (stewartjarod.gato)
+
+> An Omarchy shell plugin for Elgato gear (key lights, cameras, the Prompter, Stream Decks). Its Stream Deck daemon
+> `gato-deck` also acts as the `gato` command, which agents use to find, install and place deck blocks.
+
+Setup links the command (`~/.local/bin/gato` -> `gato-deck`) and, if you say yes, the agent skill
+(`~/.claude/skills/gato` -> `skills/gato`). Read `skills/gato/SKILL.md` first; it is the short version of this file.
+
+## The loop
+
+    gato search volume
+    gato info volume
+    gato add volume
+    gato set dial:1 volume
+    gato check
+    gato render dial:1 --out /tmp/dial1.png
+
+When something isn't working, run `gato doctor --json` first. It checks the daemon, deck permissions, the udev rule,
+deck.json, the programs blocks need, Key Lights and the camera, and prints `{"checks":[{id, status, summary, fix}],
+"ok"}`. `gato doctor --fix` runs only the one safe fix (`"safe": true`): restarting the gato-deck service. A light
+"found on the network at a new address" needs no command: Gato updates it on its next poll, so check again in a minute.
+With Stream Deck support off (the default until Take over in the Stream Deck tab), a stopped daemon is "ok" and `--fix`
+never starts it. Show the other suggested commands (setup.sh steps that ask for a password) to the user; never run them.
+
+## Commands
+
+    gato search [query]                  installed blocks and registry items
+    gato info <item>                     inputs, controls, files, hosts, paths, requirements
+    gato add <item>                      install a block (registry, or owner/repo#item[@sha])
+    gato remove <name>                   uninstall a block
+    gato show                            pages, controls, blocks as the daemon sees them
+    gato set <control> <block> [--with k=v]   REPLACES the whole control; not a merge
+    gato unset <control>                 clear a control
+    gato page add|rename|apps|remove     page edits and auto page switching
+    gato check [deck.json | block-dir]   validate the deck and every installed block
+    gato doctor [--fix]                  what is wrong and how to fix it; exit 0 ok, 1 problems left
+    gato render <control> --out f.png    draw a control to a PNG; exit 1 if it does not resolve
+    gato ctl devices|page|brightness|reload|press|state   talk to the running daemon
+    gato secret set|list                 keyring secrets for blocks (list: only those saved by gato secret set)
+    gato registry build <dir>            regenerate a registry index
+
+Controls: `5`, `key:5`, `key:1,0` (row,col), `dial:1`, `strip:0`, `pedal:2`. Options: `--json`, `--config`, `--blocks`,
+`--socket`, `--page`, `--deck`, `--model`, `--dry-run`, `--force`, `--state`, `--yes`.
+Exit codes: 0 ok, 1 invalid, 2 usage, 3 conflict or refused for safety (exit 3 on `add` means ask the person; `gato ctl` also exits 3 when the daemon is not running, other commands only warn), 4 not found.
+
+## Installing a block from a git repository
+
+    gato add owner/repo#item --json
+
+Run it first without `--yes`. It exits 3 and returns a `confirm` object (files and hashes, hosts, paths, required
+programs, secrets, every command, the script text). Show that to the user; pass `--yes` only after they agree.
+First-party registry blocks (`gato add clock`) need no confirmation.
+
+## Safety
+
+- Values from outside never go in option positions or interpreters; pass them as `--with name=value` data.
+- `gato ctl press` runs the real action on the real deck.
+- Never hand-edit deck.json while `gato` exists; use `gato set`, `unset`, `page`.
+- `gato secret list` exits 3 when nothing is found or the keyring is locked.
+
+## Docs
+
+- skills/gato/SKILL.md: the agent skill
+- docs/BLOCKS.md: writing blocks, safety rules for a block author
+- deck/README.md: the daemon, deck.json, the command line
+- docs/SPEC.md: the full spec
+- AGENTS.md: working on this repository

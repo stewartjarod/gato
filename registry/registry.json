@@ -1,0 +1,146 @@
+{
+  "schema": 1,
+  "items": [
+    {
+      "name": "clock",
+      "description": "The local time, and the date as a caption.",
+      "controls": [
+        "key",
+        "strip"
+      ],
+      "tags": [
+        "time",
+        "date",
+        "clock"
+      ],
+      "behaviors": [
+        "clock"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "021a946766dec327d72399b96a58bd12a04ad104373182a15a32ecd133198825"
+        }
+      ]
+    },
+    {
+      "name": "github-ci",
+      "description": "Latest GitHub Actions run for a repo: green, red or running.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "github",
+        "ci",
+        "build"
+      ],
+      "behaviors": [
+        "program"
+      ],
+      "hosts": [
+        "api.github.com"
+      ],
+      "paths": [],
+      "requires": [
+        "gh",
+        "xdg-open"
+      ],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "693e2d75413697cd7481938c5b38dd2ddf291cd128e8db06a84d6bff61a9c4a3"
+        },
+        {
+          "path": "ci.sh",
+          "sha256": "1fafe1be38e3185f13a7d158c0fba9ed6756eb95409dd15811f55f46bafe15dc"
+        }
+      ]
+    },
+    {
+      "name": "mic-toggle",
+      "description": "Microphone mute state; press toggles it.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "audio",
+        "microphone",
+        "mute"
+      ],
+      "behaviors": [
+        "pipewire"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [
+        "wpctl"
+      ],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "efce26752a8eee717582d53ec789097f6fa2ac622adc7db63656945d21782e6d"
+        }
+      ]
+    },
+    {
+      "name": "now-playing",
+      "description": "What an MPRIS player is playing, with its cover art.",
+      "controls": [
+        "key",
+        "strip"
+      ],
+      "tags": [
+        "media",
+        "music",
+        "mpris",
+        "cover"
+      ],
+      "behaviors": [
+        "mpris"
+      ],
+      "hosts": [],
+      "paths": [
+        "{state.art}"
+      ],
+      "requires": [
+        "playerctl"
+      ],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "ba576f96dfd5efe01bed340b3e26d81069faaf13627aefc9fa77577658388215"
+        }
+      ]
+    },
+    {
+      "name": "volume",
+      "description": "Output or input volume dial with mute on press.",
+      "controls": [
+        "dial",
+        "key"
+      ],
+      "tags": [
+        "audio",
+        "volume",
+        "dial"
+      ],
+      "behaviors": [
+        "pipewire"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [
+        "wpctl"
+      ],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "42aa4e49815139134fbf8cdf69eba029e1d32cc4cf211f1dc53a22b680d47ec0"
+        }
+      ]
+    }
+  ]
+}

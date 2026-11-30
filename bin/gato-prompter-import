@@ -1,0 +1,40 @@
+#!/bin/sh
+# Ported from io.github.dominicboettger.prompter 0.9.3 (MIT, Dominic Boettger)
+# gato-prompter-import OLD_SCRIPTS_DIR NEW_SCRIPTS_DIR LEGACY_FLAG_FILE
+# One-time import, run by Gato's Prompter tab only while the config has no `migrated` marker.
+# Read-only on the old Prompter plugin: copies its Markdown and text scripts into the Gato scripts folder
+# (never overwriting), and prints "screen-off" when the legacy screen-off flag file exists.
+# Bounded like the Prompter's own reads: at most 200 scripts (the list shows no more), each a regular file of at
+# most 1 MiB (what a script read takes) with a name the Prompter accepts (PrompterModel.safeScriptName). Symlinks,
+# and a symlinked old folder, are never followed.
+set -eu
+old=${1:?old scripts dir}
+new=${2:?new scripts dir}
+flag=${3:?legacy flag file}
+max_files=200
+max_bytes=1048576
+umask 077
+mkdir -p -m 700 -- "$new"
+n=0
+if [ -d "$old" ] && [ ! -L "$old" ]; then
+  for f in "$old"/*.md "$old"/*.txt; do
+    [ "$n" -lt "$max_files" ] || break
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    name=${f##*/}
+    case $name in
+      [A-Za-z0-9]*) ;;
+      *) continue ;;
+    esac
+    case $name in
+      *..* | *[!A-Za-z0-9._\ -]*) continue ;;
+    esac
+    [ "${#name}" -le 125 ] || continue
+    size=$(wc -c < "$f" 2>/dev/null) || continue
+    [ "$size" -le "$max_bytes" ] || continue
+    timeout 5 cp -n -- "$f" "$new/" 2>/dev/null || true
+    n=$((n + 1))
+  done
+fi
+if [ -e "$flag" ]; then
+  printf 'screen-off\n'
+fi

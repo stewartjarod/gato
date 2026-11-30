@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "decks": {
+    "FAKE0001": {
+      "pages": [
+        {
+          "name": "P",
+          "keys": {
+            "0": {
+              "on": {
+                "press": {
+                  "type": "command",
+                  "run": "echo {input.x} >> /tmp/log"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "_expect": "on 'press': command 'run': '>' at position 15"
+}

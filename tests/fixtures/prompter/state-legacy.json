@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "Example Corp|Monitor 27|SCRUB000001::Example Corp|Monitor 24|SCRUB000002::IDI|Elgato Prom.|0x00000001": {
+      "mode": "mirror", "sourceStrategy": "pinned", "pinnedSource": "Example Corp|Monitor 27|SCRUB000001",
+      "flip": true, "scaling": "cover", "showCursor": false, "autopilot": true, "autopilotConfirm": false,
+      "micTrigger": true
+    }
+  },
+  "global": { "scrollSpeed": 999, "fontScale": 1.4, "eyelinePosition": 0.33, "teleprompterFlip": true, "lastScript": "scripts/talk.md" }
+}

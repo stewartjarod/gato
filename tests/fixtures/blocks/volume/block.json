@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "name": "volume",
+  "description": "Output volume dial with mute on press.",
+  "controls": ["dial", "key"],
+  "inputs": {
+    "target": { "type": "enum", "values": ["sink", "source"], "default": "sink" },
+    "step":   { "type": "number", "default": 5 }
+  },
+  "state": { "use": "pipewire", "target": "{input.target}" },
+  "render": {
+    "title": "Volume",
+    "value": "{state.volume|round}%",
+    "progress": "{state.volume}"
+  },
+  "on": {
+    "press": { "type": "command", "run": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle" },
+    "cw":    { "type": "command", "run": "wpctl set-volume @DEFAULT_AUDIO_SINK@ {input.step}%+" },
+    "ccw":   { "type": "command", "run": "wpctl set-volume @DEFAULT_AUDIO_SINK@ {input.step}%-" }
+  }
+}
