@@ -176,6 +176,8 @@ pub fn start_daemon_full(
     let socket = dir.join("gato").join("deck.sock");
     assert_socket_path(&socket);
     let (enumerator, inputs) = FakeEnumerator::new(kind, SERIAL, out.clone());
+    let present = enumerator.presence();
+    PRESENCE.with(|p| *p.borrow_mut() = Some(present));
     let handle = daemon::spawn(Options {
         socket: socket.clone(),
         config: config_path,
@@ -188,6 +190,23 @@ pub fn start_daemon_full(
     })
     .expect("daemon starts");
     (handle, socket, out.join(SERIAL), inputs)
+}
+
+thread_local! {
+    /// The plug switch of the last fake deck this thread started (see [`unplug`]).
+    static PRESENCE: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Unplug (`false`) or plug back in (`true`) the fake deck of the daemon this test thread
+/// started last. The daemon notices on its next scan (every 2 s in tests).
+pub fn set_plugged(plugged: bool) {
+    PRESENCE.with(|p| {
+        p.borrow()
+            .as_ref()
+            .expect("a daemon started on this thread")
+            .store(plugged, Ordering::SeqCst)
+    });
 }
 
 /// A client connected to the daemon socket. Events are read on a thread and queued.

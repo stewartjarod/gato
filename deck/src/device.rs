@@ -477,6 +477,8 @@ pub struct FakeEnumerator {
     kind: Kind,
     dir: PathBuf,
     inputs: Option<Receiver<RawInput>>,
+    /// Cleared by a test to unplug the deck (scans stop finding it).
+    present: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl FakeEnumerator {
@@ -489,9 +491,16 @@ impl FakeEnumerator {
                 kind,
                 dir,
                 inputs: Some(rx),
+                present: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             },
             tx,
         )
+    }
+
+    /// Set to false to unplug the fake deck (the next scan no longer finds it), true to plug
+    /// it back in.
+    pub fn presence(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.present.clone()
     }
 
     /// Name of the fake model, for logs.
@@ -502,6 +511,9 @@ impl FakeEnumerator {
 
 impl Enumerator for FakeEnumerator {
     fn scan(&mut self) -> Vec<Found> {
+        if !self.present.load(std::sync::atomic::Ordering::SeqCst) {
+            return Vec::new();
+        }
         vec![Found {
             serial: self.serial.clone(),
             kind: self.kind,
