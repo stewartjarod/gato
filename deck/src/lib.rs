@@ -29,6 +29,7 @@ pub mod sources;
 pub mod template;
 #[cfg(test)]
 pub(crate) mod testutil;
+pub mod vars;
 
 /// Version of the daemon binary (and of the crate).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
