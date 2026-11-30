@@ -1,5 +1,5 @@
 {
-  "about": "hotkey action verdicts (the optional 'window' class, unknown keys) shared by deck/src/config.rs (Action parsing + check_action) and DeckModel.js (actionError): expect null passes, otherwise the exact error",
+  "about": "hotkey action verdicts (the optional 'window' class; unknown keys are ignored with a warning, the 'warnings' list, from hotkey_warnings / hotkeyWarnings) shared by deck/src/config.rs (Action parsing + check_action) and DeckModel.js (actionError): expect null passes, otherwise the exact error",
   "cases": [
     {
       "action": {
@@ -261,7 +261,10 @@
         "windw": "discord"
       },
       "v2": true,
-      "expect": "hotkey: unknown key 'windw'"
+      "expect": null,
+      "warnings": [
+        "hotkey: unknown key 'windw' (ignored — did you mean 'window'?)"
+      ]
     },
     {
       "action": {
@@ -270,7 +273,10 @@
         "run": "x"
       },
       "v2": false,
-      "expect": "hotkey: unknown key 'run'"
+      "expect": null,
+      "warnings": [
+        "hotkey: unknown key 'run' (ignored)"
+      ]
     },
     {
       "action": {
@@ -280,7 +286,26 @@
         "extra": 1
       },
       "v2": true,
-      "expect": "hotkey: unknown key 'extra'"
+      "expect": "hotkey 'window' must be text",
+      "warnings": [
+        "hotkey: unknown key 'extra' (ignored)"
+      ]
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "F5",
+        "label": "Mute",
+        "wndow": "x",
+        "Window": "y"
+      },
+      "v2": true,
+      "expect": null,
+      "warnings": [
+        "hotkey: unknown key 'label' (ignored)",
+        "hotkey: unknown key 'wndow' (ignored — did you mean 'window'?)",
+        "hotkey: unknown key 'Window' (ignored — did you mean 'window'?)"
+      ]
     }
   ]
 }

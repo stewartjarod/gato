@@ -309,6 +309,71 @@ pub enum HttpBody {
 
 /// The keys a `hotkey` action may have.
 const HOTKEY_KEYS: &[&str] = &["type", "keys", "window"];
+
+/// Warnings for the keys of a `hotkey` action object (`v`, as written) that the daemon ignores,
+/// in their written order: 0.3.0 accepted any extra key, so they never refuse the file or the
+/// control. A key within edit distance 2 of `window` gets a hint. Empty for anything else.
+pub fn hotkey_warnings(v: &Value) -> Vec<String> {
+    let Some(obj) = v.as_object() else {
+        return Vec::new();
+    };
+    if obj.get("type").and_then(Value::as_str) != Some("hotkey") {
+        return Vec::new();
+    }
+    obj.keys()
+        .filter(|k| !HOTKEY_KEYS.contains(&k.as_str()))
+        .map(|k| {
+            if edit_distance(k, "window") <= 2 {
+                format!("hotkey: unknown key '{k}' (ignored — did you mean 'window'?)")
+            } else {
+                format!("hotkey: unknown key '{k}' (ignored)")
+            }
+        })
+        .collect()
+}
+
+/// [`hotkey_warnings`] for every hotkey anywhere in a deck.json or block.json document, each
+/// prefixed with its JSON pointer (`/decks/S/pages/0/keys/3/action: …`).
+pub fn hotkey_warnings_in(doc: &Value) -> Vec<String> {
+    fn walk(v: &Value, at: &str, out: &mut Vec<String>) {
+        for w in hotkey_warnings(v) {
+            out.push(format!("{at}: {w}"));
+        }
+        match v {
+            Value::Object(m) => {
+                for (k, child) in m {
+                    let k = k.replace('~', "~0").replace('/', "~1");
+                    walk(child, &format!("{at}/{k}"), out);
+                }
+            }
+            Value::Array(a) => {
+                for (i, child) in a.iter().enumerate() {
+                    walk(child, &format!("{at}/{i}"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(doc, "", &mut out);
+    out
+}
+
+/// Levenshtein distance over chars.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != *cb)).min(row[j] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
 /// The keys an `http` action may have.
 const HTTP_KEYS: &[&str] = &["type", "method", "url", "headers", "body"];
 /// Headers an `http` action may not set: they would change where or how the request is framed.
@@ -468,17 +533,14 @@ impl<'de> Deserialize<'de> for Action {
 }
 
 /// An action read by hand from `v`: a variable action (`set`, `add`, `toggle` with `var`),
-/// `http`, `obs`, or a refused hotkey (an unknown key, or a `window` that is not text); `None` for
-/// any other.
+/// `http`, `obs`, or a refused hotkey (a `window` that is not text); `None` for any other.
 fn hand_action(v: &Value) -> Option<Result<Action, String>> {
     let obj = v.as_object()?;
     match obj.get("type").and_then(Value::as_str) {
         Some("http") => return Some(http_action(obj)),
         Some("obs") => return Some(obs_action(obj)),
         Some("hotkey") => {
-            if let Some(k) = obj.keys().find(|k| !HOTKEY_KEYS.contains(&k.as_str())) {
-                return Some(Err(format!("hotkey: unknown key '{k}'")));
-            }
+            // Unknown keys are ignored, as in 0.3.0 ([`hotkey_warnings`] reports them).
             // `"window": null` counts as absent; the derived reader takes the rest.
             if obj
                 .get("window")
@@ -1299,7 +1361,29 @@ mod tests {
                 .and_then(|a| check_action(&a, c["v2"].as_bool().unwrap()))
                 .err();
             assert_eq!(got.as_deref(), c["expect"].as_str(), "{}", c["action"]);
+            let warnings: Vec<String> = c
+                .get("warnings")
+                .map(|w| serde_json::from_value(w.clone()).unwrap())
+                .unwrap_or_default();
+            assert_eq!(hotkey_warnings(&c["action"]), warnings, "{}", c["action"]);
         }
+    }
+
+    #[test]
+    fn hotkey_warnings_carry_their_place_in_the_document() {
+        let doc = serde_json::json!({"version": 1, "decks": {"S": {"pages": [{"keys": {"3": {
+            "action": {"type": "hotkey", "keys": "F5", "label": "x"}}}}]}}});
+        assert_eq!(
+            hotkey_warnings_in(&doc),
+            ["/decks/S/pages/0/keys/3/action: hotkey: unknown key 'label' (ignored)"]
+        );
+        assert!(
+            parse(&doc.to_string()).is_ok(),
+            "a 0.3.0 deck keeps loading"
+        );
+        assert_eq!(edit_distance("windw", "window"), 1);
+        assert_eq!(edit_distance("wind", "window"), 2);
+        assert_eq!(edit_distance("win", "window"), 3);
     }
 
     #[test]

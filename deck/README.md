@@ -128,7 +128,7 @@ Actions:
   which keeps modifiers from sticking, as Omarchy's bindings do. No such window sends nothing and shows the error face;
   a key name Hyprland doesn't know, or a window that closes mid-send, is not reported (`hyprctl eval` exits 0). In
   `deck.json` the class is written out; a block may fill it from `{input.*}`. A hotkey has only `type`, `keys` and
-  `window` (any other key is refused). Discord, Meet and Zoom are apps to test, not proven: check each by hand. See
+  `window`; any other key is ignored as before, and `gato check` and the editor warn about it. Discord, Meet and Zoom are apps to test, not proven: check each by hand. See
   docs/BLOCKS.md.
 - `page`: `N`, `"next"` or `"prev"` (wraps).
 

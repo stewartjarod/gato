@@ -461,8 +461,11 @@ v1 inline key draws exactly as before.
   websocket (ws://) at <host>, port <port>" with the hosts.
 - `hotkey` with `window`: `{ "type": "hotkey", "keys": "CTRL SHIFT, M", "window": "<class>" }` sends the keys to a window
   of that class without focusing it. v2 only (`hotkey 'window' needs version 2`); a non-text value is `hotkey 'window'
-  must be text`. A `hotkey` object has only `type`, `keys` and `window`; any other key is `hotkey: unknown key '<k>'`
-  (deck.json and block.json, v1 and v2, checked before the rest). In deck.json `window` must be written out (any
+  must be text`. A `hotkey` object has only `type`, `keys` and `window`; any other key is ignored, as in 0.3.0
+  (deck.json and block.json, v1 and v2: it never refuses the file or the control). `gato check` (a warning, the exit
+  code unchanged) and the editor (the action row's warning) report each one as `hotkey: unknown key '<k>' (ignored)`,
+  or `hotkey: unknown key '<k>' (ignored — did you mean 'window'?)` when `<k>` is within edit distance 2 of `window`;
+  `gato check` prefixes the JSON pointer of the action. In deck.json `window` must be written out (any
   placeholder is `hotkey 'window' in deck.json must be written out`); in block.json it is a template of `{input.*}`
   only (`hotkey 'window' may only use {input.…} values`). Written out, and again once rendered, it must be
   `[A-Za-z0-9._-]`, at most 128 characters, not starting with `.` or `-`, without `..` (the launch block's class rule;

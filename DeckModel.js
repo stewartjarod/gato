@@ -226,6 +226,32 @@ function windowClassOk(c) {
 // The keys a hotkey action may have (HOTKEY_KEYS in deck/src/config.rs).
 var HOTKEY_KEYS = ["type", "keys", "window"]
 
+// Levenshtein distance (edit_distance in deck/src/config.rs).
+function editDistance(a, b) {
+  a = Array.from(a); b = Array.from(b)
+  var row = []
+  for (var j = 0; j <= b.length; j++) row.push(j)
+  for (var i = 0; i < a.length; i++) {
+    var prev = row[0]
+    row[0] = i + 1
+    for (j = 0; j < b.length; j++) {
+      var cur = row[j + 1]
+      row[j + 1] = Math.min(prev + (a[i] !== b[j] ? 1 : 0), row[j] + 1, cur + 1)
+      prev = cur
+    }
+  }
+  return row[b.length]
+}
+
+// Warnings for a hotkey action's keys the daemon ignores (hotkey_warnings in deck/src/config.rs): 0.3.0 took any
+// extra key, so they never refuse the deck. [] for anything that is not a hotkey.
+function hotkeyWarnings(a) {
+  if (!isObject(a) || a.type !== "hotkey") return []
+  return Object.keys(a).filter(function (k) { return HOTKEY_KEYS.indexOf(k) < 0 }).map(function (k) {
+    return "hotkey: unknown key '" + k + "' (ignored" + (editDistance(k, "window") <= 2 ? " — did you mean 'window'?)" : ")")
+  })
+}
+
 // A hotkey's `window` in deck.json (check_action_in in deck/src/config.rs): written out, no placeholders
 // (a block's `window` may use {input.…} values, checked by the daemon); a literal must be a class.
 function hotkeyWindowError(w) {
@@ -551,8 +577,7 @@ function actionErrorIn(a, v2, seqDepth, step) {
     return null
   }
   if (a.type === "hotkey") {
-    var hkeys = Object.keys(a)
-    for (var h = 0; h < hkeys.length; h++) if (HOTKEY_KEYS.indexOf(hkeys[h]) < 0) return "hotkey: unknown key '" + hkeys[h] + "'"
+    // Unknown keys are ignored, as in 0.3.0 (hotkeyWarnings reports them).
     // `"window": null` counts as absent, as in the daemon.
     if (a.window != null && typeof a.window !== "string") return "hotkey 'window' must be text"
     inner = hotkeyKeysError(a.keys, v2)
@@ -1733,6 +1758,7 @@ function keyRows(slot, blocks) {
 // has no default and no value, or holds a value the daemon would refuse.
 function rowWarning(slot, row) {
   if (row.kind === "block") return row.warning || ""
+  if (row.kind === "action") return isObject(slot) ? hotkeyWarnings(slot[row.id]).join("; ") : ""
   if (row.kind !== "withText" && row.kind !== "withChoice") return ""
   var own = slot && isObject(slot.with) && slot.with.hasOwnProperty(row.input)
   if (!own) return row.spec.required && row.spec.default === undefined ? "required" : ""
@@ -2189,7 +2215,7 @@ if (typeof module !== "undefined" && module.exports) {
     MIN_SCHEMA_VERSION, DAEMON_UNIT, STREAMDECK_UI_STOP, DEFAULT_HAND_BACK, ACTION_TYPES, ACTION_TYPES_V2, STATE_KEYS, LAYOUTS,
     layout, kinds, layoutFor, inferKind, slotsFor, cursorMove,
     cloneJson, isInt, isHexColour, cycle,
-    hotkeyError, actionError, obsParamsError, exprError, commandError, shellLineError, documentForSave, iconError, sourceError, slotErrors, validateDocument, parseDocument, emptyDocument,
+    hotkeyError, hotkeyWarnings, actionError, obsParamsError, exprError, commandError, shellLineError, documentForSave, iconError, sourceError, slotErrors, validateDocument, parseDocument, emptyDocument,
     emptyPage, emptyDeck, normalizeDeck,
     withDeck, removeDeck, setDeckField, pagesOf, slotValue, addPage, renamePage, deletePage, movePage,
     setSlot, deleteSlot, patchSlot, moveSlot, copySlot, pasteSlot,

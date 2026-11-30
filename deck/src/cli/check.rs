@@ -133,6 +133,9 @@ pub(crate) fn check_deck(path: &Path, blocks: &Path) -> Item {
         Ok(file) => {
             let p = super::show::unresolved(&file, &BlockStore::load(blocks));
             item.warnings = p.warnings;
+            if let Ok(doc) = serde_json::from_str::<Value>(&text) {
+                item.warnings.extend(config::hotkey_warnings_in(&doc));
+            }
             item.error = (!p.errors.is_empty()).then(|| {
                 p.errors
                     .iter()
@@ -178,6 +181,16 @@ fn check_block(store: &BlockStore, name: &str, dir: &Path) -> Item {
     };
     match store.get(name) {
         Ok(def) => {
+            let doc = std::fs::read_to_string(dir.join("block.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+            if let Some(doc) = doc {
+                item.warnings.extend(
+                    config::hotkey_warnings_in(&doc)
+                        .into_iter()
+                        .map(|w| format!("block.json{w}")),
+                );
+            }
             for prog in &def.requires {
                 if paths::find_in_path(prog).is_none() {
                     item.warnings.push(format!(

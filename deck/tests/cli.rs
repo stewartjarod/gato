@@ -522,3 +522,49 @@ fn readers_refuse_a_fifo_or_oversized_deck_json_without_blocking() {
         assert!(err.contains("larger than 4 MiB"), "{args:?}: {err}");
     }
 }
+
+/// A hotkey with a key 0.3.0 ignored still loads (exit 0), and `gato check` warns about each one, in
+/// deck.json and in a block alike.
+#[test]
+fn check_warns_about_unknown_hotkey_keys_without_failing() {
+    let home = fresh_tmp("c");
+    let blocks = home.join("blocks");
+    write_block(
+        &blocks,
+        "mute",
+        r#"{"schema":1,"name":"mute","description":"d","controls":["key"],
+            "on":{"press":{"type":"hotkey","keys":"CTRL SHIFT, M","windw":"discord"}}}"#,
+    );
+    let deck = home.join("deck.json");
+    std::fs::write(
+        &deck,
+        r#"{"version":1,"decks":{"S":{"pages":[{"keys":{"3":{"label":"Term",
+            "action":{"type":"hotkey","keys":"SUPER, Return","label":"x"}}}}]}}}"#,
+    )
+    .unwrap();
+    let (code, out, err) = gato(
+        &home,
+        &[
+            "check",
+            "--config",
+            deck.to_str().unwrap(),
+            "--blocks",
+            blocks.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let v = json(&out);
+    assert_eq!(v["ok"], true, "{out}");
+    let all = v["checked"].to_string();
+    assert!(
+        all.contains("/decks/S/pages/0/keys/3/action: hotkey: unknown key 'label' (ignored)"),
+        "{all}"
+    );
+    assert!(
+        all.contains(
+            "block.json/on/press: hotkey: unknown key 'windw' (ignored — did you mean 'window'?)"
+        ),
+        "{all}"
+    );
+}

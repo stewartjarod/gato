@@ -438,8 +438,9 @@ to the focused window as before.
 - `window` is a window class as `hyprctl clients` shows it: letters, digits, `.`, `_` and `-`, not starting with `.` or
   `-`, no `..`, at most 128 characters. In a block it may use `{input.*}` values only (`"window": "{input.app}"`), and
   the rendered class is checked the same way. In `deck.json` it must be written out (`hotkey 'window' in deck.json must
-  be written out`) and needs version 2. A `hotkey` has only `type`, `keys` and `window`; any other key is refused
-  (`hotkey: unknown key '…'`), in `deck.json` and in blocks alike.
+  be written out`) and needs version 2. A `hotkey` has only `type`, `keys` and `window`; any other key is ignored
+  (as in 0.3.0, so old decks keep loading), and `gato check` and the editor warn about it: `hotkey: unknown key 'windw'
+  (ignored — did you mean 'window'?)`, in `deck.json` and in blocks alike.
 - Right before sending, the daemon reads `hyprctl -j clients` (2 s, 1 MiB) and picks the window whose class matches
   exactly, ignoring case; with several, the one focused most recently. No such window means the app is not running:
   nothing is sent (never to the focused window instead), the log says `hotkey to window '<class>' not sent: not
