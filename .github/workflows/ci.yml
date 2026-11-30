@@ -67,7 +67,7 @@ jobs:
     container: archlinux:latest
     steps:
       - name: Tools
-        run: pacman -Syu --noconfirm --needed git base-devel pkgconf rust hidapi jq
+        run: pacman -Syu --noconfirm --needed git base-devel pkgconf rust hidapi jq fontconfig ttf-dejavu
       - uses: actions/checkout@v4
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Test and build (locked)
