@@ -623,6 +623,23 @@ fn http_action_refuses_rebinding_unlisted_hosts_and_plain_http_to_public_hosts()
         !e.contains("token=abc"),
         "errors name the host, never the path: {e}"
     );
+    // Even a refusal over a character in the path says nothing of the path.
+    let e = request(
+        &dir,
+        "https://api.example.org/a: secretish",
+        Some(&["api.example.org"]),
+    )
+    .send(&secrets, soon())
+    .unwrap_err();
+    assert!(!e.contains("secretish") && !e.contains("/a"), "{e}");
+    // A body over the cap once rendered is refused before curl runs.
+    let mut big = request(
+        &dir,
+        "https://api.example.org/x",
+        Some(&["api.example.org"]),
+    );
+    big.body = Some(("a".repeat(64 * 1024 + 1), "text/plain"));
+    assert_eq!(big.send(&secrets, soon()), Err("body over 64 KiB".into()));
     // deck.json rules (no hosts list): any https host, plain http only on the LAN.
     let e = request(&dir, "http://93.184.216.34/x", None)
         .send(&secrets, soon())
