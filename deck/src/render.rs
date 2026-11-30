@@ -1772,7 +1772,8 @@ mod tests {
 
     #[test]
     fn block_icons_are_scoped_and_assets_stay_in_their_folder() {
-        let d = unit_tmp("icon-scope");
+        // Inside $HOME or $XDG_RUNTIME_DIR, so a file: icon may be read from it.
+        let d = crate::testutil::scoped_tmp("render-icon-scope");
         let block = d.join("blk");
         std::fs::create_dir_all(block.join("img")).unwrap();
         write_png(&block.join("img/on.png"), 8, 8);

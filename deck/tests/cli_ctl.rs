@@ -468,6 +468,10 @@ fn secret_set_restores_echo_when_a_signal_ends_or_stops_it() {
             .stdin(Stdio::from(slave))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // Its own process group, whose parent (this test) is in another group of the same
+        // session. Otherwise, when the test runs in an orphaned group (a CI container step has no
+        // parent shell), the kernel discards the re-raised SIGTSTP and the child never stops.
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         let mut child = cmd.spawn().unwrap();
         drop(cmd);
         let mut errpipe = child.stderr.take().unwrap();
