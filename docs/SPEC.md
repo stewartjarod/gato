@@ -280,7 +280,7 @@ against their spec, and an input a block does not declare is rejected.
 | `http` | `url` (template), `path` (dot path into the JSON), `every` (default 60, at least 10), `headers` (name to template) | the JSON object at `path` (anything else: `{"value": …}`) |
 | `clock` | `format` (default `%H:%M`), `date` (default `%a %d %b`); a strftime subset: `%H %M %S %I %p %a %b %d %Y %%`; `tz` (template; an IANA zone from `/usr/share/zoneinfo`, default local time) | `time`, `date` |
 | `gato` | `key`, a native state key pushed by the shell | `{"value": <pushed value>}` (the daemon reads its pushed states; there is no process) |
-| `obs` | `host` (template of `{input.*}`; default `127.0.0.1`; must be a LAN host, see HTTP scope), `port` (default 4455), `password` (exactly `{input.<name>}`, an input that is empty or `secret:<name>`) | `connected`, `scene`, `streaming`, `recording`, `studio`, `preview` (see OBS) |
+| `obs` | `host` (template of `{input.*}`; default `127.0.0.1`; must be a LAN host, see HTTP scope), `port` (default 4455), `password` (exactly `{input.<name>}`, an input that is empty or `secret:<name>`), `input` (template of `{input.*}`, an OBS input name, at most 256 bytes) | `connected`, `scene`, `streaming`, `recording`, `studio`, `preview`, and `muted` with `input` (see OBS) |
 | `var` | `name` (template of `{input.*}` only; a secret or empty input is refused; must render to `[a-z0-9_.-]{1,64}`, else the control is an error) | `{"value": <variable>}` (`null` when unset; held by the daemon, no process) |
 
 Any `state` may also say **`background: true`**: the source keeps running, and its state current, while the block is on any
@@ -333,9 +333,13 @@ Rules a block author must know:
   `CurrentProgramSceneChanged`, `CurrentPreviewSceneChanged`, `StreamStateChanged`, `RecordStateChanged` and
   `StudioModeStateChanged` change the state (no polling). Until identified and read, and whenever the connection is down,
   the state is `{connected: false, scene: "", streaming: false, recording: false, studio: false, preview: ""}`; scene
-  names are cut to 256 bytes. One connection per `(host, port, sha256(password))`, on its own thread, alive while a source
+  names are cut to 256 bytes. With `input`, the connection also subscribes to Inputs events (via Reidentify when a
+  following source joins a live connection), reads `GetInputMute` once per followed input and applies
+  `InputMuteStateChanged` for it; `muted` is false until read or when OBS has no such input. One connection per `(host, port, sha256(password))`, on its own thread, alive while a source
   uses it; it reconnects after 1 s doubling to 5 min (reset after a 60 s connection) and logs each new reason once (host
-  and port only). Caps: 1 MiB per message and frame, 5 s TCP connect, 10 s for upgrade + Hello + Identified, 10 s per
+  and port only). A press of an `obs` action while it is down ends the current wait at once (at most once per 5 s per
+  connection). A source stopped by a page change (after the 5 s grace) or a reload drops its connection; the next one
+  looks the password up again (cached 5 minutes), so a changed keyring password is used from then on. Caps: 1 MiB per message and frame, 5 s TCP connect, 10 s for upgrade + Hello + Identified, 10 s per
   request (a request past it drops the connection), 64 requests waiting, a ping after 30 s of silence and 10 s to hear
   back, more than 1000 messages a second for 2 s is a flood; each ends the connection and backs off.
 - **Helper tools.** `curl`, `busctl`, `pw-dump` and `hyprctl` are found on the daemon's own `PATH` (the one systemd or the
@@ -448,8 +452,9 @@ v1 inline key draws exactly as before.
   required and no other is allowed. Text fields are templates of `{input.*}` only (no secret input: the control is an
   error), non-empty, at most 256 bytes as written and as rendered; `studioModeEnabled` is `true`, `false` or a template
   rendering to one of them. It goes to the control's own `obs` state's target (host, port, password), or `127.0.0.1:4455`
-  without a password when the control has no `obs` state, through the shared connection when one is open, else on a
-  connection of its own (closed after the answer), 10 s in all. At most one in flight per control (shared with `http`).
+  without a password when the control has no `obs` state, through the shared connection when one exists (while it is
+  down the press triggers an immediate retry, rate-limited, and waits for it), else on a connection of its own (closed
+  after the answer), 10 s in all. At most one in flight per control (shared with `http`).
   A refusal (`requestStatus.result` false), a timeout or an unreachable OBS logs `obs action <request> to <host>:<port>
   failed: <reason>` (never the password) and shows the key's error face for 1.5 s. The `gato add` confirmation lists each
   as `obs <request> <data>` under the commands, and `gato info` and the confirmation show an `obs` state as "OBS

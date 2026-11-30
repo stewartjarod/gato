@@ -816,7 +816,8 @@ function hostValueError(value) {
     "(10.x, 172.16-31.x, 192.168.x, 169.254.x, 127.x) or a .local name"
 }
 
-var OBS_PARAMS = ["host", "port", "password"]
+var OBS_PARAMS = ["host", "port", "password", "input"]
+var OBS_INPUT_TEXT = "obs 'input' must be non-empty text"
 var OBS_PORT_RANGE = "obs 'port' must be a whole number from 1 to 65535"
 var OBS_PASSWORD_FORM = "obs 'password' must be {input.<name>}, an input set to secret:<name>"
 
@@ -875,6 +876,12 @@ function obsParamsError(params) {
     } else {
       return OBS_PORT_RANGE
     }
+  }
+  if (params.input !== undefined) {
+    if (typeof params.input !== "string" || !params.input.trim()) return OBS_INPUT_TEXT
+    r = placeholders("input", params.input)
+    if (r.error) return r.error
+    if (utf8Length(params.input) > MAX_OBS_DATA_TEXT) return "obs 'input' is longer than " + MAX_OBS_DATA_TEXT + " bytes"
   }
   if (params.password !== undefined) {
     if (typeof params.password !== "string" || !/^\{input\.[A-Za-z0-9_-]+\}$/.test(params.password.trim())) return OBS_PASSWORD_FORM

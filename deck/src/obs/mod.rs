@@ -120,7 +120,9 @@ pub fn render_data(
 }
 
 /// The params an `obs` state takes.
-const PARAMS: &[&str] = &["host", "port", "password"];
+const PARAMS: &[&str] = &["host", "port", "password", "input"];
+/// How often a press may cut a down connection's backoff short.
+pub const KICK_EVERY: Duration = Duration::from_secs(5);
 
 /// The input a `password` param names: `Some("pw")` for exactly `{input.pw}`.
 fn password_input(tpl: &str) -> Option<&str> {
@@ -149,7 +151,7 @@ pub fn validate_params(params: &Map<String, Value>) -> Result<(), String> {
     match params.get("port") {
         None => {}
         Some(Value::Number(n)) => {
-            port_number(&n.to_string())?;
+            port_number(&number_text(n))?;
         }
         Some(Value::String(p)) => {
             if !input_only("port", p)? {
@@ -157,6 +159,16 @@ pub fn validate_params(params: &Map<String, Value>) -> Result<(), String> {
             }
         }
         Some(_) => return Err(PORT_RANGE.into()),
+    }
+    match params.get("input") {
+        None => {}
+        Some(Value::String(i)) if !i.trim().is_empty() => {
+            input_only("input", i)?;
+            if i.len() > MAX_DATA_TEXT {
+                return Err(format!("obs 'input' is longer than {MAX_DATA_TEXT} bytes"));
+            }
+        }
+        Some(_) => return Err(INPUT_TEXT.into()),
     }
     match params.get("password") {
         None => Ok(()),
@@ -166,6 +178,70 @@ pub fn validate_params(params: &Map<String, Value>) -> Result<(), String> {
 }
 
 const PORT_RANGE: &str = "obs 'port' must be a whole number from 1 to 65535";
+const INPUT_TEXT: &str = "obs 'input' must be non-empty text";
+
+/// A JSON number as text: an integral float (`4455.0`) as an integer, like JavaScript reads it.
+fn number_text(n: &serde_json::Number) -> String {
+    match (n.as_u64(), n.as_f64()) {
+        (Some(u), _) => u.to_string(),
+        (None, Some(f)) if f.fract() == 0.0 && (0.0..=1e9).contains(&f) => format!("{}", f as u64),
+        _ => n.to_string(),
+    }
+}
+
+/// Render a text param with the control's inputs (a secret input is refused), trimmed; `None`
+/// when absent or empty.
+fn render_param(
+    params: &Map<String, Value>,
+    inputs: &BTreeMap<String, Value>,
+    name: &str,
+) -> Result<Option<String>, String> {
+    let tpl = match params.get(name) {
+        None => return Ok(None),
+        Some(Value::Number(n)) => return Ok(Some(number_text(n))),
+        Some(Value::String(s)) => s,
+        Some(_) => return Err(format!("obs: '{name}' must be text")),
+    };
+    for p in placeholder_paths(tpl).map_err(|e| format!("obs '{name}': {e}"))? {
+        let input = p.strip_prefix("input.").unwrap_or(&p);
+        let input = input.split(['|', '.']).next().unwrap_or(input);
+        if inputs
+            .get(input)
+            .is_some_and(|v| crate::secrets::secret_name(v).is_some())
+        {
+            return Err(format!(
+                "obs '{name}' cannot use the secret input '{input}'"
+            ));
+        }
+    }
+    let empty = Value::Object(Map::new());
+    let rendered = render_str(
+        tpl,
+        &Scope {
+            state: &empty,
+            input: inputs,
+        },
+    );
+    let rendered = rendered.trim();
+    Ok((!rendered.is_empty()).then(|| rendered.to_string()))
+}
+
+/// The OBS input whose mute an `obs` state follows (its `input` param, rendered), if any.
+pub fn input_param(
+    params: &Map<String, Value>,
+    inputs: &BTreeMap<String, Value>,
+) -> Result<Option<String>, String> {
+    if !params.contains_key("input") {
+        return Ok(None);
+    }
+    match render_param(params, inputs, "input")? {
+        None => Err("obs 'input' is empty".into()),
+        Some(i) if i.len() > MAX_DATA_TEXT => {
+            Err(format!("obs 'input' is longer than {MAX_DATA_TEXT} bytes"))
+        }
+        Some(i) => Ok(Some(i)),
+    }
+}
 const PASSWORD_FORM: &str = "obs 'password' must be {input.<name>}, an input set to secret:<name>";
 
 fn port_number(text: &str) -> Result<u16, String> {
@@ -222,34 +298,7 @@ impl Target {
         params: &Map<String, Value>,
         inputs: &BTreeMap<String, Value>,
     ) -> Result<Target, String> {
-        let secret = |v: &Value| crate::secrets::secret_name(v).is_some();
-        let render = |name: &str| -> Result<Option<String>, String> {
-            let tpl = match params.get(name) {
-                None => return Ok(None),
-                Some(Value::Number(n)) => return Ok(Some(n.to_string())),
-                Some(Value::String(s)) => s,
-                Some(_) => return Err(format!("obs: '{name}' must be text")),
-            };
-            for p in placeholder_paths(tpl).map_err(|e| format!("obs '{name}': {e}"))? {
-                let input = p.strip_prefix("input.").unwrap_or(&p);
-                let input = input.split(['|', '.']).next().unwrap_or(input);
-                if inputs.get(input).is_some_and(secret) {
-                    return Err(format!(
-                        "obs '{name}' cannot use the secret input '{input}'"
-                    ));
-                }
-            }
-            let empty = Value::Object(Map::new());
-            let rendered = render_str(
-                tpl,
-                &Scope {
-                    state: &empty,
-                    input: inputs,
-                },
-            );
-            let rendered = rendered.trim();
-            Ok((!rendered.is_empty()).then(|| rendered.to_string()))
-        };
+        let render = |name: &str| render_param(params, inputs, name);
         let host = render("host")?.unwrap_or_else(|| DEFAULT_HOST.into());
         let host = lan::check_host_value(&host).map_err(|e| format!("obs 'host' {e}"))?;
         let port = match render("port")? {
@@ -298,8 +347,9 @@ impl Target {
 }
 
 /// What a shared connection is keyed by: host, port and the password's SHA-256 (different
-/// passwords never share a connection; the key never holds the password).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// passwords never share a connection; the key never holds the password, and its `Debug`
+/// leaves the hash out too).
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Key {
     host: String,
     port: u16,
@@ -328,6 +378,23 @@ impl Key {
     }
 }
 
+impl std::fmt::Debug for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Key")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field(
+                "password",
+                &if self.password_sha.is_empty() {
+                    "none"
+                } else {
+                    "set"
+                },
+            )
+            .finish()
+    }
+}
+
 /// The address to connect to: `localhost` is 127.0.0.1 (OBS listens on IPv4), a literal is
 /// itself, and a `.local` name is looked up now and must give only private addresses.
 fn address(host: &str, port: u16, resolver: &Resolver) -> Result<SocketAddr, String> {
@@ -352,22 +419,30 @@ pub struct State {
     pub recording: bool,
     pub studio: bool,
     pub preview: String,
+    /// Mute state of the inputs some source follows, by input name.
+    pub mutes: BTreeMap<String, bool>,
 }
 
 impl State {
-    pub fn to_json(&self) -> Value {
-        json!({
+    /// The state a source sees; `input` (its `input` param) adds `muted` for that input
+    /// (false until read, or when OBS has no such input).
+    pub fn to_json(&self, input: Option<&str>) -> Value {
+        let mut v = json!({
             "connected": self.connected,
             "scene": self.scene,
             "streaming": self.streaming,
             "recording": self.recording,
             "studio": self.studio,
             "preview": self.preview,
-        })
+        });
+        if let Some(i) = input {
+            v["muted"] = json!(self.mutes.get(i).copied().unwrap_or(false));
+        }
+        v
     }
 
-    fn outcome(&self) -> LiveOutcome {
-        shared::state(self.to_json())
+    fn outcome(&self, input: Option<&str>) -> LiveOutcome {
+        shared::state(self.to_json(input))
     }
 }
 
@@ -448,6 +523,13 @@ fn apply_event(st: &mut State, kind: &str, d: &Map<String, Value>) -> bool {
                 return on;
             }
         }
+        // Only inputs some source follows are kept (their names are in `mutes` once read).
+        "InputMuteStateChanged" => {
+            let name = name_of(d, &["inputName"]);
+            if let (Some(m), Some(muted)) = (st.mutes.get_mut(&name), flag(d, "inputMuted")) {
+                *m = muted;
+            }
+        }
         _ => {}
     }
     false
@@ -462,6 +544,8 @@ struct Outgoing {
 
 enum Pending {
     Read(Read),
+    /// `GetInputMute` for this input.
+    Mute(String),
     Action(mpsc::Sender<Result<(), String>>),
 }
 
@@ -470,6 +554,10 @@ struct Inner {
     /// Identified and the initial reads done.
     up: bool,
     stopped: bool,
+    /// A press while down asked for a connection attempt now (ends the backoff wait).
+    retry_now: bool,
+    /// When a press last did (at most once per [`KICK_EVERY`]).
+    kicked: Option<Instant>,
     /// Why the last attempt failed (for an action's error while down).
     reason: Option<String>,
     outbox: Vec<Outgoing>,
@@ -479,7 +567,8 @@ struct Inner {
 /// One shared connection: its subscribers and the worker's view.
 struct Conn {
     key: Key,
-    subs: Subscribers<()>,
+    /// Each subscriber's `input` param.
+    subs: Subscribers<Option<String>>,
     inner: Mutex<Inner>,
     wake: Condvar,
 }
@@ -490,12 +579,18 @@ impl Conn {
     }
 
     fn publish(&self, st: &State) {
-        let outcome = st.outcome();
         self.subs.with(|m| {
             for sub in m.values_mut() {
-                sub.send(outcome.clone());
+                let outcome = st.outcome(sub.param.as_deref());
+                sub.send(outcome);
             }
         });
+    }
+
+    /// The inputs whose mute some subscriber follows.
+    fn wanted_inputs(&self) -> std::collections::BTreeSet<String> {
+        self.subs
+            .with(|m| m.values().filter_map(|s| s.param.clone()).collect())
     }
 
     fn set_up(&self, st: &State) {
@@ -505,6 +600,8 @@ impl Conn {
             g.reason = None;
             g.state = st.clone();
         }
+        // Actions waiting for the connection go on.
+        self.wake.notify_all();
         self.publish(st);
     }
 
@@ -542,7 +639,14 @@ pub struct Pool {
 impl Pool {
     /// Subscribe `emit` to the connection for `key`, starting it if this is the first user.
     /// The subscriber gets the current state at once.
-    fn join(&self, key: Key, password: Option<String>, resolver: Resolver, emit: Emit) -> u64 {
+    fn join(
+        &self,
+        key: Key,
+        password: Option<String>,
+        resolver: Resolver,
+        input: Option<String>,
+        emit: Emit,
+    ) -> u64 {
         let mut conns = self.conns.lock().unwrap();
         let conn = conns
             .entry(key.clone())
@@ -558,11 +662,12 @@ impl Pool {
                 conn
             })
             .clone();
-        let (id, _) = conn.subs.add((), emit);
+        let (id, _) = conn.subs.add(input, emit);
         let st = conn.inner.lock().unwrap().state.clone();
         conn.subs.with(|m| {
             if let Some(sub) = m.get_mut(&id) {
-                sub.send(st.outcome());
+                let outcome = st.outcome(sub.param.as_deref());
+                sub.send(outcome);
             }
         });
         id
@@ -592,7 +697,8 @@ impl Pool {
     }
 
     /// Send a request on the shared connection for `key` and wait for the answer until
-    /// `deadline`. `None` when there is no such connection.
+    /// `deadline`. `None` when there is no such connection. While it is down the press cuts
+    /// its backoff short (at most once per [`KICK_EVERY`]) and waits for it, within `deadline`.
     fn request(
         &self,
         key: &Key,
@@ -604,6 +710,19 @@ impl Pool {
         let (tx, rx) = mpsc::channel();
         {
             let mut g = conn.inner.lock().unwrap();
+            if !g.up && !g.stopped {
+                if g.kicked.is_none_or(|t| t.elapsed() >= KICK_EVERY) {
+                    g.kicked = Some(Instant::now());
+                    g.retry_now = true;
+                    conn.wake.notify_all();
+                }
+                let left = deadline.saturating_duration_since(Instant::now());
+                g = conn
+                    .wake
+                    .wait_timeout_while(g, left, |i| !i.up && !i.stopped)
+                    .unwrap()
+                    .0;
+            }
             if !g.up {
                 let why = g.reason.as_deref().unwrap_or("still connecting");
                 return Some(Err(format!("not connected to OBS ({why})")));
@@ -658,13 +777,14 @@ fn run(conn: &Conn, password: Option<&str>, resolver: &Resolver) {
             last_reason = Some(reason);
         }
         let g = conn.inner.lock().unwrap();
-        let (g, _) = conn
+        let (mut g, _) = conn
             .wake
-            .wait_timeout_while(g, wait, |i| !i.stopped)
+            .wait_timeout_while(g, wait, |i| !i.stopped && !i.retry_now)
             .unwrap();
         if g.stopped {
             return;
         }
+        g.retry_now = false;
     }
 }
 
@@ -676,10 +796,14 @@ fn serve(
     last_reason: &mut Option<String>,
 ) -> Result<(), String> {
     let addr = address(&conn.key.host, conn.key.port, resolver)?;
+    let subscriptions =
+        |inputs: bool| codec::EVENT_SUBSCRIPTIONS | if inputs { codec::EVENTS_INPUTS } else { 0 };
+    let mut with_inputs = !conn.wanted_inputs().is_empty();
     let mut s = Session::open(
         addr,
         &conn.key.host,
         password,
+        subscriptions(with_inputs),
         Instant::now() + session::HANDSHAKE_TIMEOUT,
     )?;
     let mut pending: HashMap<String, (Pending, Instant)> = HashMap::new();
@@ -708,6 +832,31 @@ fn serve(
                 (Pending::Action(out.reply), Instant::now() + REQUEST_TIMEOUT),
             );
         }
+        // Follow the inputs subscribers ask for: Inputs events on, one GetInputMute each.
+        let wanted = conn.wanted_inputs();
+        if !wanted.is_empty() && !with_inputs {
+            s.reidentify(subscriptions(true))?;
+            with_inputs = true;
+        }
+        st.mutes.retain(|name, _| wanted.contains(name));
+        for name in &wanted {
+            let asked = pending
+                .values()
+                .any(|(p, _)| matches!(p, Pending::Mute(n) if n == name));
+            if st.mutes.contains_key(name) || asked || pending.len() >= MAX_OUTSTANDING {
+                continue;
+            }
+            let mut data = Map::new();
+            data.insert("inputName".into(), json!(name));
+            let id = s.send("GetInputMute", &data)?;
+            pending.insert(
+                id,
+                (
+                    Pending::Mute(name.clone()),
+                    Instant::now() + REQUEST_TIMEOUT,
+                ),
+            );
+        }
         let before = st.clone();
         let mut read_preview = false;
         match s.poll()? {
@@ -718,6 +867,12 @@ fn serve(
                     if let Ok(d) = &r.result {
                         read_preview = read.apply(&mut st, d);
                     }
+                }
+                Some((Pending::Mute(name), _)) => {
+                    // No such input reads as not muted, and is not asked again on this
+                    // connection.
+                    let muted = r.result.ok().and_then(|d| flag(&d, "inputMuted"));
+                    st.mutes.insert(name, muted.unwrap_or(false));
                 }
                 Some((Pending::Action(reply), _)) => {
                     let _ = reply.send(r.result.map(|_| ()));
@@ -772,7 +927,8 @@ pub fn subscribe(
     resolver: Resolver,
 ) -> Result<OnDrop, String> {
     let target = Target::from_params(&spec.params, &spec.inputs)?;
-    emit(State::default().outcome());
+    let input = input_param(&spec.params, &spec.inputs)?;
+    emit(State::default().outcome(input.as_deref()));
     let cancel = Arc::new(AtomicBool::new(false));
     let joined: Arc<Mutex<Option<(Key, u64)>>> = Arc::default();
     {
@@ -792,7 +948,7 @@ pub fn subscribe(
             if cancel.load(Ordering::SeqCst) {
                 return;
             }
-            let id = pool.join(key.clone(), password, resolver, emit);
+            let id = pool.join(key.clone(), password, resolver, input, emit);
             *slot = Some((key, id));
         });
     }
@@ -826,7 +982,13 @@ pub fn send_action(
         return r;
     }
     let addr = address(&target.host, target.port, resolver)?;
-    let mut s = Session::open(addr, &target.host, password, deadline)?;
+    let mut s = Session::open(
+        addr,
+        &target.host,
+        password,
+        codec::EVENT_SUBSCRIPTIONS,
+        deadline,
+    )?;
     let id = s.send(request, data)?;
     loop {
         if Instant::now() >= deadline {
@@ -911,7 +1073,7 @@ mod tests {
         assert!(ok(json!({"host": "{input.host}", "port": "{input.port}"})).is_ok());
         assert_eq!(
             ok(json!({"hots": "x"})).unwrap_err(),
-            "obs: unknown param 'hots' (use host, port, password)"
+            "obs: unknown param 'hots' (use host, port, password, input)"
         );
         assert!(ok(json!({"host": "obs.example.com"}))
             .unwrap_err()
@@ -953,13 +1115,55 @@ mod tests {
     }
 
     #[test]
+    fn the_input_param_and_float_ports() {
+        let p = params(json!({"input": "{input.mic}", "port": 4460.0}));
+        let i = inputs(json!({"mic": " Mic/Aux "}));
+        assert_eq!(input_param(&p, &i), Ok(Some("Mic/Aux".into())));
+        assert_eq!(Target::from_params(&p, &i).unwrap().port, 4460);
+        assert_eq!(input_param(&params(json!({})), &i), Ok(None));
+        assert_eq!(
+            input_param(&p, &inputs(json!({"mic": ""}))),
+            Err("obs 'input' is empty".into())
+        );
+        assert!(input_param(&p, &inputs(json!({"mic": "secret:x"})))
+            .unwrap_err()
+            .contains("secret"));
+        assert!(input_param(&p, &inputs(json!({"mic": "m".repeat(257)})))
+            .unwrap_err()
+            .contains("256"));
+        let mut st = State::default();
+        assert!(st.to_json(None).get("muted").is_none());
+        assert_eq!(st.to_json(Some("Mic"))["muted"], false);
+        st.mutes.insert("Mic".into(), false);
+        let d = |v: Value| v.as_object().unwrap().clone();
+        apply_event(
+            &mut st,
+            "InputMuteStateChanged",
+            &d(json!({"inputName": "Mic", "inputMuted": true})),
+        );
+        apply_event(
+            &mut st,
+            "InputMuteStateChanged",
+            &d(json!({"inputName": "Other", "inputMuted": true})),
+        );
+        assert_eq!(st.to_json(Some("Mic"))["muted"], true);
+        assert!(
+            !st.mutes.contains_key("Other"),
+            "only followed inputs are kept"
+        );
+    }
+
+    #[test]
     fn keys_hash_the_password() {
         let t = Target::default();
         let a = Key::new(&t, Some("one"));
         assert_ne!(a, Key::new(&t, Some("two")));
         assert_ne!(a, Key::new(&t, None));
         assert_eq!(a, Key::new(&t, Some("one")));
-        assert!(!format!("{a:?}").contains("\"one\""));
+        let shown = format!("{a:?}");
+        assert!(!shown.contains("\"one\""), "{shown}");
+        assert!(!shown.contains(&a.password_sha), "{shown}");
+        assert!(shown.contains("password: \"set\""), "{shown}");
     }
 
     #[test]
@@ -1000,7 +1204,7 @@ mod tests {
         assert_eq!(st.preview, "");
         apply_event(&mut st, "SomethingElse", &d(json!({"sceneName": "x"})));
         assert_eq!(
-            st.to_json(),
+            st.to_json(None),
             json!({"connected": true, "scene": "Live", "streaming": true, "recording": true,
                    "studio": false, "preview": ""})
         );

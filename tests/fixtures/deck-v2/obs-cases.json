@@ -326,7 +326,7 @@
       "params": {
         "hots": "x"
       },
-      "expect": "obs: unknown param 'hots' (use host, port, password)"
+      "expect": "obs: unknown param 'hots' (use host, port, password, input)"
     },
     {
       "params": {
@@ -429,6 +429,55 @@
         "password": 1
       },
       "expect": "obs 'password' must be {input.<name>}, an input set to secret:<name>"
+    },
+    {
+      "params": {
+        "port": 4455.0
+      },
+      "expect": null
+    },
+    {
+      "params": {
+        "input": "Mic/Aux"
+      },
+      "expect": null
+    },
+    {
+      "params": {
+        "host": "{input.host}",
+        "input": "{input.mic}"
+      },
+      "expect": null
+    },
+    {
+      "params": {
+        "input": ""
+      },
+      "expect": "obs 'input' must be non-empty text"
+    },
+    {
+      "params": {
+        "input": "  "
+      },
+      "expect": "obs 'input' must be non-empty text"
+    },
+    {
+      "params": {
+        "input": 5
+      },
+      "expect": "obs 'input' must be non-empty text"
+    },
+    {
+      "params": {
+        "input": "{state.x}"
+      },
+      "expect": "obs 'input' may only use {input.…} values"
+    },
+    {
+      "params": {
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "expect": "obs 'input' is longer than 256 bytes"
     }
   ]
 }

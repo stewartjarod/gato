@@ -20,6 +20,10 @@ pub const OP_REQUEST_RESPONSE: u64 = 7;
 /// The event categories a connection subscribes to: Scenes (1 << 2), Outputs (1 << 6) and
 /// Ui (1 << 10).
 pub const EVENT_SUBSCRIPTIONS: u64 = (1 << 2) | (1 << 6) | (1 << 10);
+/// Inputs (1 << 3), added while some source follows an input's mute.
+pub const EVENTS_INPUTS: u64 = 1 << 3;
+/// Reidentify: change the event subscriptions of a live session.
+pub const OP_REIDENTIFY: u64 = 3;
 /// The close code obs-websocket uses when the password is wrong.
 pub const CLOSE_AUTH_FAILED: u16 = 4009;
 
@@ -51,8 +55,9 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// SHA-1 (FIPS 180-4). Only for checking `Sec-WebSocket-Accept`, as RFC 6455 asks; never for
-/// anything secret.
+/// SHA-1 (FIPS 180-4), used for one thing: checking the server's `Sec-WebSocket-Accept`, as
+/// RFC 6455 requires. That check only confirms the server speaks websocket; it is not a
+/// security boundary, and SHA-1 must not be used for anything that is.
 pub fn sha1(data: &[u8]) -> [u8; 20] {
     let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
     let mut msg = data.to_vec();
@@ -128,8 +133,9 @@ pub fn head_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4)
 }
 
-/// Check the server's reply head: status 101, `Upgrade: websocket` and the right
-/// `Sec-WebSocket-Accept` for `key`.
+/// Check the server's reply head: status 101, `Upgrade: websocket`, a `Connection` header with
+/// the `upgrade` token, the right `Sec-WebSocket-Accept` for `key`, no subprotocol other than
+/// `obswebsocket.json` and no extension (we offer none).
 pub fn check_upgrade_reply(head: &[u8], key: &str) -> Result<(), String> {
     let text = std::str::from_utf8(head).map_err(|_| "the upgrade reply is not text")?;
     let mut lines = text.split("\r\n");
@@ -145,6 +151,7 @@ pub fn check_upgrade_reply(head: &[u8], key: &str) -> Result<(), String> {
         return Err(format!("the server refused the websocket (status {code})"));
     }
     let mut upgrade = false;
+    let mut connection = false;
     let mut accept = None;
     for line in lines {
         let Some((name, value)) = line.split_once(':') else {
@@ -153,12 +160,25 @@ pub fn check_upgrade_reply(head: &[u8], key: &str) -> Result<(), String> {
         let value = value.trim();
         if name.eq_ignore_ascii_case("upgrade") {
             upgrade = value.eq_ignore_ascii_case("websocket");
+        } else if name.eq_ignore_ascii_case("connection") {
+            connection |= value
+                .split(',')
+                .any(|t| t.trim().eq_ignore_ascii_case("upgrade"));
         } else if name.eq_ignore_ascii_case("sec-websocket-accept") {
             accept = Some(value.to_string());
+        } else if name.eq_ignore_ascii_case("sec-websocket-protocol") {
+            if value != "obswebsocket.json" {
+                return Err("the server picked a websocket subprotocol other than JSON".into());
+            }
+        } else if name.eq_ignore_ascii_case("sec-websocket-extensions") {
+            return Err("the server asked for a websocket extension we did not offer".into());
         }
     }
     if !upgrade {
         return Err("the server did not switch to a websocket".into());
+    }
+    if !connection {
+        return Err("the server's Connection header does not say upgrade".into());
     }
     if accept.as_deref() != Some(accept_key(key).as_str()) {
         return Err("the server's websocket accept key is wrong".into());
@@ -206,12 +226,17 @@ pub fn hello_challenge(d: &Map<String, Value>) -> Result<Option<Challenge>, Stri
 }
 
 /// The Identify message; `auth` is the [`auth_string`] when OBS asked for one.
-pub fn identify(auth: Option<&str>) -> String {
-    let mut d = json!({"rpcVersion": 1, "eventSubscriptions": EVENT_SUBSCRIPTIONS});
+pub fn identify(auth: Option<&str>, subscriptions: u64) -> String {
+    let mut d = json!({"rpcVersion": 1, "eventSubscriptions": subscriptions});
     if let Some(a) = auth {
         d["authentication"] = json!(a);
     }
     json!({"op": OP_IDENTIFY, "d": d}).to_string()
+}
+
+/// The Reidentify message with new event subscriptions.
+pub fn reidentify(subscriptions: u64) -> String {
+    json!({"op": OP_REIDENTIFY, "d": {"eventSubscriptions": subscriptions}}).to_string()
 }
 
 /// A Request message.
@@ -293,6 +318,13 @@ mod tests {
             hex(sha1(&[b'a'; 1000])),
             "291e9a6c66994949b57ba5e650361e98fc36b1ba"
         );
+        // FIPS 180-2's 56-byte message: the padding needs a second block.
+        assert_eq!(
+            hex(sha1(
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+            )),
+            "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
+        );
     }
 
     #[test]
@@ -335,6 +367,35 @@ mod tests {
             .contains("accept key"));
         let no_upgrade = ok.replace("Upgrade: websocket\r\n", "");
         assert!(check_upgrade_reply(no_upgrade.as_bytes(), key).is_err());
+        // Connection must name the upgrade token (in a list, any case).
+        let no_conn = ok.replace("Connection: Upgrade\r\n", "");
+        assert!(check_upgrade_reply(no_conn.as_bytes(), key)
+            .unwrap_err()
+            .contains("Connection"));
+        let listed = ok.replace("Connection: Upgrade", "Connection: keep-alive, UPGRADE");
+        assert_eq!(check_upgrade_reply(listed.as_bytes(), key), Ok(()));
+        let wrong_conn = ok.replace("Connection: Upgrade", "Connection: upgraded");
+        assert!(check_upgrade_reply(wrong_conn.as_bytes(), key).is_err());
+        // A subprotocol, if named, must be ours; extensions are never accepted.
+        let proto = ok.replace(
+            "\r\n\r\n",
+            "\r\nSec-WebSocket-Protocol: obswebsocket.json\r\n\r\n",
+        );
+        assert_eq!(check_upgrade_reply(proto.as_bytes(), key), Ok(()));
+        let other = ok.replace(
+            "\r\n\r\n",
+            "\r\nSec-WebSocket-Protocol: obswebsocket.msgpack\r\n\r\n",
+        );
+        assert!(check_upgrade_reply(other.as_bytes(), key)
+            .unwrap_err()
+            .contains("subprotocol"));
+        let ext = ok.replace(
+            "\r\n\r\n",
+            "\r\nSec-WebSocket-Extensions: permessage-deflate\r\n\r\n",
+        );
+        assert!(check_upgrade_reply(ext.as_bytes(), key)
+            .unwrap_err()
+            .contains("extension"));
         let req = upgrade_request("127.0.0.1", 4455, key);
         assert!(req.starts_with("GET / HTTP/1.1\r\nHost: 127.0.0.1:4455\r\n"));
         assert!(req.contains("Sec-WebSocket-Protocol: obswebsocket.json\r\n"));
@@ -364,12 +425,16 @@ mod tests {
         assert!(parse_message(r#"{"d":{}}"#).is_err());
         assert!(parse_message(r#"{"op":5}"#).is_err());
 
-        let v: Value = serde_json::from_str(&identify(Some("abc"))).unwrap();
+        let v: Value = serde_json::from_str(&identify(Some("abc"), EVENT_SUBSCRIPTIONS)).unwrap();
         assert_eq!(
             v,
             json!({"op": 1, "d": {"rpcVersion": 1, "eventSubscriptions": 1092, "authentication": "abc"}})
         );
-        let v: Value = serde_json::from_str(&identify(None)).unwrap();
+        let v: Value =
+            serde_json::from_str(&identify(None, EVENT_SUBSCRIPTIONS | EVENTS_INPUTS)).unwrap();
+        assert_eq!(v["d"]["eventSubscriptions"], 1100);
+        let v: Value = serde_json::from_str(&reidentify(1100)).unwrap();
+        assert_eq!(v, json!({"op": 3, "d": {"eventSubscriptions": 1100}}));
         assert!(v["d"].get("authentication").is_none());
 
         let mut data = Map::new();

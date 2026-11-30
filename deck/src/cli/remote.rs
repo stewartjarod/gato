@@ -807,7 +807,8 @@ fn confirmation(
         "hosts_described".into(),
         json!(registry::hosts_described(
             &derived.hosts,
-            raw["state"].as_object()
+            registry::raw_obs_state(raw),
+            registry::raw_has_obs_action(raw),
         )),
     );
     c.insert("paths".into(), json!(derived.paths));
@@ -1239,13 +1240,34 @@ mod tests {
             ]
         );
         assert_eq!(
-            registry::hosts_described(&["api.example.org".into()], raw["state"].as_object()),
+            registry::hosts_described(
+                &["api.example.org".into()],
+                registry::raw_obs_state(&raw),
+                registry::raw_has_obs_action(&raw)
+            ),
             [
                 "api.example.org",
                 "OBS websocket (ws://) at a host you choose on your network (input `host`), port 4455"
             ]
         );
-        let not_obs = json!({"use": "http", "url": "https://x.org/"});
-        assert!(registry::hosts_described(&[], not_obs.as_object()).is_empty());
+        // A state without `use: obs` is not an OBS connection; an obs action alone goes to the
+        // default OBS.
+        let not_obs = json!({"state": {"url": "https://x.org/"}});
+        assert_eq!(registry::raw_obs_state(&not_obs), None);
+        assert!(!registry::raw_has_obs_action(&not_obs));
+        assert!(
+            registry::hosts_described(&[], registry::raw_obs_state(&not_obs), false).is_empty()
+        );
+        let action_only = json!({"state": {"use": "http"}, "on": {"hold": {"type": "sequence",
+            "steps": [{"type": "wait", "ms": 1}, {"type": "obs", "request": "ToggleStream"}]}}});
+        assert!(registry::raw_has_obs_action(&action_only));
+        assert_eq!(
+            registry::hosts_described(
+                &[],
+                registry::raw_obs_state(&action_only),
+                registry::raw_has_obs_action(&action_only)
+            ),
+            ["OBS websocket (ws://) at 127.0.0.1, port 4455"]
+        );
     }
 }

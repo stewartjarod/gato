@@ -278,8 +278,10 @@ in studio mode). It is read once when the connection opens (current program scen
 mode and its preview scene) and then kept current by OBS's events, never polled. While OBS is not reachable the state is
 `connected: false` with the other fields empty or false, so a block can grey itself out.
 
-- Params, all optional and all templates of `{input.…}` values: `host` (default `127.0.0.1`), `port` (default `4455`, 1-65535)
-  and `password`. obs-websocket is built into OBS 28 and later (Tools → WebSocket Server Settings); Gato talks its v5
+- Params, all optional and all templates of `{input.…}` values: `host` (default `127.0.0.1`), `port` (default `4455`, 1-65535),
+  `password`, and `input`: the name of an OBS audio input (at most 256 bytes) whose mute the state then follows as
+  `muted` (`true`/`false`; `false` until read or when OBS has no such input). Without `input` there is no `muted`
+  field. Following an input also subscribes the connection to OBS's input events and reads `GetInputMute` once. obs-websocket is built into OBS 28 and later (Tools → WebSocket Server Settings); Gato talks its v5
   protocol over plain `ws://` (no TLS, which obs-websocket does not offer either).
 - `host` must be on your network, the same rule as an input-bound `hosts` entry (see "Hosts on your network"): `localhost`,
   a loopback or private IPv4 address, or a `.local` name, which is looked up on every connect and refused, never
@@ -290,7 +292,10 @@ mode and its preview scene) and then kept current by OBS's events, never polled.
   control an error.
 - Every `obs` source with the same host, port and password shares one connection, open only while a control using it is
   shown (or `background`). It reconnects after 1 s, doubling to 5 minutes, back to 1 s once a connection lasted a minute;
-  each new reason is logged once (host and port, never the password).
+  each new reason is logged once (host and port, never the password). Pressing a key with an `obs` action while it is
+  down cuts the wait short (at most once every 5 s), so keys come back as soon as OBS does.
+- A page change away and back (past the 5 s grace) or a config reload closes the connection and opens a new one; that is
+  also when a password changed in the keyring is picked up (a looked-up password is cached for up to 5 minutes).
 - Caps: 1 MiB per message, 10 s to connect and identify, 10 s per request, at most 64 requests waiting, a ping after 30 s
   of silence (10 s to answer); a server that sends too much, floods, or never finishes the handshake is dropped and retried
   with the backoff.
@@ -475,8 +480,9 @@ state (every field missing), so `state.x` is false but `not state.x` is true.
   written and once filled in.
 - It goes to the OBS the control's own `obs` state connects to (same host, port and password), through that state's open
   connection. A control without an `obs` state (for example a plain key in `deck.json`) sends to `127.0.0.1:4455` without
-  a password; for anything else, use a block with an `obs` state. With no open connection to share, the action opens its
-  own, sends the request and closes it, 10 s in all.
+  a password; for anything else, use a block with an `obs` state. If that connection is down, the press asks it to try
+  again right away (at most once every 5 s) and waits for it; with no connection to share at all, the action opens its
+  own, sends the request and closes it. Either way, 10 s in all.
 - At most one request in flight per control (like `http`). OBS refusing the request (an unknown scene, say), a timeout or
   an unreachable OBS shows the key's error face for 1.5 s and logs one line with the request, the host and OBS's reason,
   never the password. Inside a `sequence` it runs in step order like any step. Inline actions need `"version": 2`.

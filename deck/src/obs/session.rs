@@ -21,6 +21,8 @@ pub const POLL: Duration = Duration::from_millis(100);
 pub const MAX_MESSAGE: usize = 1024 * 1024;
 /// With nothing heard for this long, the session sends a ping.
 pub const KEEPALIVE: Duration = Duration::from_secs(30);
+/// Once identified, a write may block this long (the handshake gets [`HANDSHAKE_TIMEOUT`]).
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 /// A ping unanswered (nothing heard at all) for this long ends the session.
 pub const PING_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -42,12 +44,11 @@ pub struct Session {
     pinged: Option<Instant>,
 }
 
-/// 16 random bytes for `Sec-WebSocket-Key`.
+/// 16 random bytes for `Sec-WebSocket-Key`, from `/dev/urandom`.
 fn ws_key() -> String {
     let mut bytes = [0u8; 16];
-    // SAFETY: getrandom writes at most `len` bytes into the buffer we own.
-    let n = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), bytes.len(), 0) };
-    if n != bytes.len() as isize {
+    let read = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));
+    if read.is_err() {
         // The key only has to differ between connections; it is not a secret.
         let t = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -90,11 +91,13 @@ fn close_reason(code: Option<u16>) -> String {
 
 impl Session {
     /// Connect to `addr`, upgrade (`host` names it in the `Host` header) and identify, all
-    /// before `deadline` (and within [`CONNECT_TIMEOUT`] for the TCP connect).
+    /// before `deadline` (and within [`CONNECT_TIMEOUT`] for the TCP connect), subscribed to
+    /// the `subscriptions` event categories.
     pub fn open(
         addr: SocketAddr,
         host: &str,
         password: Option<&str>,
+        subscriptions: u64,
         deadline: Instant,
     ) -> Result<Session, String> {
         let stream = TcpStream::connect_timeout(&addr, left(deadline).min(CONNECT_TIMEOUT))
@@ -125,12 +128,20 @@ impl Session {
             last_heard: Instant::now(),
             pinged: None,
         };
-        s.identify(password, deadline)?;
+        s.identify(password, subscriptions, deadline)?;
+        s.ws.get_ref()
+            .set_write_timeout(Some(WRITE_TIMEOUT))
+            .map_err(|e| format!("socket setup failed ({})", e.kind()))?;
         Ok(s)
     }
 
     /// Wait for Hello, answer with Identify (and the auth string), wait for Identified.
-    fn identify(&mut self, password: Option<&str>, deadline: Instant) -> Result<(), String> {
+    fn identify(
+        &mut self,
+        password: Option<&str>,
+        subscriptions: u64,
+        deadline: Instant,
+    ) -> Result<(), String> {
         let hello = self.wait_for(codec::OP_HELLO, deadline, "OBS did not say hello in time")?;
         let auth = match codec::hello_challenge(&hello)? {
             None => None,
@@ -142,7 +153,7 @@ impl Session {
                 Some(codec::auth_string(pw, &c.salt, &c.challenge))
             }
         };
-        self.send_text(codec::identify(auth.as_deref()))?;
+        self.send_text(codec::identify(auth.as_deref(), subscriptions))?;
         self.wait_for(
             codec::OP_IDENTIFIED,
             deadline,
@@ -198,6 +209,12 @@ impl Session {
             Err(e) if would_block(&e) => Ok(()),
             Err(e) => Err(ws_reason(&e)),
         }
+    }
+
+    /// Change the event subscriptions (OBS answers with another Identified, which
+    /// [`Session::poll`] skips).
+    pub fn reidentify(&mut self, subscriptions: u64) -> Result<(), String> {
+        self.send_text(codec::reidentify(subscriptions))
     }
 
     /// Send a request; returns its id.
@@ -279,6 +296,9 @@ fn upgrade(
     let mut chunk = [0u8; 2048];
     loop {
         if let Some(end) = codec::head_end(&buf) {
+            if end > codec::MAX_UPGRADE_REPLY {
+                return Err("the server's upgrade reply is too long".into());
+            }
             codec::check_upgrade_reply(&buf[..end], &key)?;
             return Ok(buf[end..].to_vec());
         }

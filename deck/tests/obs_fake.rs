@@ -421,6 +421,91 @@ fn a_request_outside_the_allowlist_never_reaches_obs() {
 }
 
 #[test]
+fn a_press_while_down_retries_at_once_instead_of_waiting_out_the_backoff() {
+    let dir = temp_dir();
+    let port = Fake::free_port();
+    let (hub, rx) = start(
+        &dir,
+        obs_spec(json!({"port": port.to_string()}), json!({})),
+        None,
+    );
+    // Let the backoff grow: attempts at 0, 1, 3 and 7 s, the next one not before 15 s.
+    std::thread::sleep(Duration::from_secs(8));
+    let fake = Fake::start_on(port, Mode::Normal, None);
+    let pressed = Instant::now();
+    obs::send_action(
+        &hub.obs(),
+        &Target {
+            host: "127.0.0.1".into(),
+            port,
+            password: None,
+        },
+        None,
+        &Resolver::system(),
+        "ToggleRecord",
+        &Map::new(),
+        Instant::now() + Duration::from_secs(10),
+    )
+    .unwrap();
+    assert!(
+        pressed.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        pressed.elapsed()
+    );
+    assert_eq!(
+        fake.accepts().len(),
+        1,
+        "the shared connection, not a second one"
+    );
+    assert!(fake
+        .requests()
+        .contains(&("ToggleRecord".into(), Value::Null)));
+    wait_state(&rx, Duration::from_secs(5), |v| v["connected"] == true);
+}
+
+#[test]
+fn an_input_param_follows_that_inputs_mute() {
+    let dir = temp_dir();
+    let fake = Fake::start(Mode::Normal, None);
+    let port = fake.port.to_string();
+    let (_hub, rx) = start(
+        &dir,
+        obs_spec(
+            json!({"port": port, "input": "{input.mic}"}),
+            json!({"mic": "Mic"}),
+        ),
+        None,
+    );
+    let st = wait_state(&rx, Duration::from_secs(10), |v| v["muted"] == true);
+    assert_eq!(st["connected"], true);
+    let subscribed = fake
+        .frames()
+        .iter()
+        .any(|f| (f["op"] == 1 || f["op"] == 3) && f["d"]["eventSubscriptions"] == 1100);
+    assert!(subscribed, "Inputs events are on: {:?}", fake.frames());
+    assert!(fake
+        .requests()
+        .contains(&("GetInputMute".into(), json!({"inputName": "Mic"}))));
+    fake.push(
+        "InputMuteStateChanged",
+        json!({"inputName": "Mic", "inputMuted": false}),
+    );
+    wait_state(&rx, Duration::from_secs(5), |v| v["muted"] == false);
+    // Another input's event changes nothing; a source without `input` has no `muted`.
+    let (_hub2, rx2) = start(&dir, obs_spec(json!({"port": port}), json!({})), None);
+    let plain = wait_state(&rx2, Duration::from_secs(10), |v| v["connected"] == true);
+    assert!(plain.get("muted").is_none(), "{plain}");
+    // An input OBS does not have reads as not muted.
+    let (_hub3, rx3) = start(
+        &dir,
+        obs_spec(json!({"port": port, "input": "Nope"}), json!({})),
+        None,
+    );
+    let none = wait_state(&rx3, Duration::from_secs(10), |v| v["connected"] == true);
+    assert_eq!(none["muted"], false);
+}
+
+#[test]
 fn an_action_without_a_source_opens_and_closes_its_own_connection() {
     let fake = Fake::start(Mode::Normal, None);
     let pool = Pool::default();

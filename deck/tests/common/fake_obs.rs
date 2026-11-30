@@ -52,7 +52,21 @@ impl Drop for Fake {
 
 impl Fake {
     pub fn start(mode: Mode, password: Option<&str>) -> Fake {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        Fake::start_on(0, mode, password)
+    }
+
+    /// A free port nothing listens on yet (for [`Fake::start_on`] later).
+    pub fn free_port() -> u16 {
+        TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    /// [`Fake::start`] on a given port (0: any free one).
+    pub fn start_on(port: u16, mode: Mode, password: Option<&str>) -> Fake {
+        let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
         let port = listener.local_addr().unwrap().port();
         listener.set_nonblocking(true).unwrap();
         let fake = Fake {
@@ -205,6 +219,8 @@ fn answer(kind: &str, data: &Value) -> (bool, Value) {
         "GetRecordStatus" => (true, json!({"outputActive": true})),
         "GetStudioModeEnabled" => (true, json!({"studioModeEnabled": true})),
         "GetCurrentPreviewScene" => (true, json!({"sceneName": "Next"})),
+        "GetInputMute" if data["inputName"] == "Mic" => (true, json!({"inputMuted": true})),
+        "GetInputMute" => (false, Value::Null),
         "SetCurrentProgramScene" if data["sceneName"] == "Missing" => (false, Value::Null),
         _ => (true, Value::Null),
     }
@@ -280,6 +296,10 @@ fn session(
             pushed += 1;
         }
         if let Some(req) = recv(&mut ws, frames)? {
+            if req["op"] == 3 {
+                send(&mut ws, json!({"op": 2, "d": {"negotiatedRpcVersion": 1}}))?;
+                continue;
+            }
             if req["op"] != 6 || mode == Mode::Mute {
                 continue;
             }

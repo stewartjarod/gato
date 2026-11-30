@@ -216,6 +216,7 @@ pub fn run_info(ctx: &Ctx, mut args: Args) -> Result<(), CliError> {
         "hosts_described": registry::hosts_described(
             &item.hosts,
             def.state.as_ref().filter(|s| s.behavior == "obs").map(|s| &s.params),
+            def.on.values().any(registry::has_obs_action),
         ),
         "paths": item.paths,
         "paths_described": item.paths.iter().map(|p| registry::describe_path(p, &item.behaviors)).collect::<Vec<_>>(),

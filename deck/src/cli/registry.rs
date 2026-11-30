@@ -282,18 +282,56 @@ pub fn parse_index(text: &str, shown: &str) -> Result<Index, CliError> {
 }
 
 /// Where a block connects, for people: its `hosts` (an input-bound one said as such), then its
-/// OBS websocket when its state uses `obs` (`state` is the raw state object or its params).
+/// OBS websocket: `obs_state` is the params of an `obs` state; without one, an `obs` action
+/// (`obs_action`) goes to the default 127.0.0.1:4455.
 pub fn hosts_described(
     hosts: &[String],
-    state: Option<&serde_json::Map<String, serde_json::Value>>,
+    obs_state: Option<&serde_json::Map<String, serde_json::Value>>,
+    obs_action: bool,
 ) -> Vec<String> {
     let mut out: Vec<String> = hosts.iter().map(|h| crate::lan::describe_host(h)).collect();
-    if let Some(st) = state {
-        if st.get("use").is_none_or(|u| u == "obs") {
-            out.push(crate::obs::describe(st));
-        }
+    match obs_state {
+        Some(st) => out.push(crate::obs::describe(st)),
+        None if obs_action => out.push(crate::obs::describe(&serde_json::Map::new())),
+        None => {}
     }
     out
+}
+
+/// The raw `block.json` state when it uses `obs`.
+pub fn raw_obs_state(
+    raw: &serde_json::Value,
+) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    raw["state"]
+        .as_object()
+        .filter(|s| s.get("use").and_then(serde_json::Value::as_str) == Some("obs"))
+}
+
+/// Whether any action under the raw `block.json`'s `on` (through toggles and sequences) is `obs`.
+pub fn raw_has_obs_action(raw: &serde_json::Value) -> bool {
+    fn walk(a: &serde_json::Value) -> bool {
+        a["type"].as_str() == Some("obs")
+            || walk_opt(&a["then"])
+            || walk_opt(&a["else"])
+            || a["steps"].as_array().is_some_and(|s| s.iter().any(walk))
+    }
+    fn walk_opt(a: &serde_json::Value) -> bool {
+        a.is_object() && walk(a)
+    }
+    raw["on"]
+        .as_object()
+        .is_some_and(|on| on.values().any(walk_opt))
+}
+
+/// Whether a parsed action is (or contains) an `obs` action.
+pub fn has_obs_action(a: &crate::config::Action) -> bool {
+    use crate::config::Action;
+    match a {
+        Action::Obs(_) => true,
+        Action::Toggle { then, r#else, .. } => has_obs_action(then) || has_obs_action(r#else),
+        Action::Sequence { steps } => steps.iter().any(has_obs_action),
+        _ => false,
+    }
 }
 
 /// A `paths` entry for people: a literal path as is; a template says what fills it in, so it is
