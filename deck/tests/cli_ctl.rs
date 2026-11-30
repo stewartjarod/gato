@@ -716,3 +716,71 @@ fn secret_set_leaves_an_ignored_signal_ignored() {
         "an ignored SIGHUP must not touch the terminal"
     );
 }
+
+#[test]
+fn ctl_var_reads_and_changes_daemon_variables() {
+    let dir = Tmp::new();
+    let (handle, socket, _out, _inputs) = start_daemon(&dir, Kind::Mk2, None);
+    let mut watcher = common::Client::connect(&socket);
+    watcher.expect("deck", common::deck_connected);
+    let var = |args: &[&str]| {
+        let mut cmd = gato_command(&dir, "/usr/bin:/bin");
+        cmd.arg("--socket")
+            .arg(&socket)
+            .arg("ctl")
+            .arg("var")
+            .args(args);
+        run_gato(&mut cmd)
+    };
+    let (code, out, err) = var(&["list"]);
+    assert_eq!((code, out.as_str()), (0, "no variables\n"), "{err}");
+    let (code, out, err) = var(&["set", "mode", "\"work\""]);
+    assert_eq!((code, out.as_str()), (0, "set var mode\n"), "{err}");
+    assert_eq!(var(&["set", "count.a", "3"]).0, 0);
+    let (code, out, _) = var(&["get", "mode"]);
+    assert_eq!((code, out.as_str()), (0, "\"work\"\n"));
+    let (code, out, _) = var(&["list"]);
+    assert_eq!((code, out.as_str()), (0, "count.a = 3\nmode = \"work\"\n"));
+    let (code, out, _) = var(&["list", "--json"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap(),
+        json!({"vars": {"count.a": 3, "mode": "work"}})
+    );
+    let (code, out, _) = var(&["get", "count.a", "--json"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap(),
+        json!({"name": "count.a", "value": 3})
+    );
+    // Refusals: the daemon's reason, nothing stored.
+    let (code, _, err) = var(&["set", "Bad", "1"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(
+        err.contains("var name 'Bad' must match [a-z0-9_.-]{1,64}"),
+        "{err}"
+    );
+    let (code, _, err) = var(&["set", "a", "[1]"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(
+        err.contains("var value must be true, false, a number or text"),
+        "{err}"
+    );
+    let (code, _, err) = var(&["set", "a", "not-json"]);
+    assert_eq!(code, 2, "{err}");
+    let (code, _, err) = var(&["get", "Bad"]);
+    assert_eq!(code, 1, "{err}");
+    // Unset, then the variable is gone (exit 4 for a missing one).
+    let (code, out, _) = var(&["unset", "mode"]);
+    assert_eq!((code, out.as_str()), (0, "unset var mode\n"));
+    let (code, _, err) = var(&["get", "mode"]);
+    assert_eq!(code, 4, "{err}");
+    assert!(err.contains("no variable named mode"), "{err}");
+    for bad in [&["get"][..], &["set", "a"], &["frob"], &[]] {
+        assert_eq!(var(bad).0, 2, "{bad:?}");
+    }
+    handle.stop();
+    // Without a daemon: exit 3.
+    let (code, _, err) = var(&["list"]);
+    assert_eq!(code, 3, "{err}");
+}

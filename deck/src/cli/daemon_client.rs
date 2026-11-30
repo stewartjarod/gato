@@ -155,6 +155,73 @@ pub fn command(socket: &Path, op: &Value) -> Sent {
     Sent::Done
 }
 
+/// What the daemon said to a query op (one that has an answer event).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Asked {
+    /// No daemon answered, or it answered without the event.
+    NoDaemon,
+    Busy,
+    /// The daemon refused the op: the `error` event's code and message.
+    Refused {
+        code: String,
+        message: String,
+    },
+    /// The answer event.
+    Answer(Value),
+}
+
+/// Send one op and wait for its answer event `ev`, or the `error` that refuses it. A `palette`
+/// request follows as a barrier (see [`command`]): reaching its answer first means no answer.
+pub fn query(socket: &Path, op: &Value, ev: &str) -> Asked {
+    let Ok(stream) = UnixStream::connect(socket) else {
+        return Asked::NoDaemon;
+    };
+    let _ = stream.set_read_timeout(Some(TIMEOUT));
+    let _ = stream.set_write_timeout(Some(TIMEOUT));
+    let Ok(mut w) = stream.try_clone() else {
+        return Asked::NoDaemon;
+    };
+    let lines = format!(
+        "{}\n{}\n{}\n",
+        json!({"op": "hello", "client": "gato", "version": 1}),
+        op,
+        json!({"op": "palette"})
+    );
+    let mut reader = BufReader::new(stream);
+    // A busy daemon may close before the write; its line is still read below.
+    let _ = w.write_all(lines.as_bytes());
+    let deadline = Instant::now() + TIMEOUT;
+    let mut line = String::new();
+    while Instant::now() < deadline {
+        line.clear();
+        if read_line(&mut reader, &mut line) != Some(true) {
+            break;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if is_busy_event(&v) {
+            return Asked::Busy;
+        }
+        match v["ev"].as_str() {
+            Some(e) if e == ev => return Asked::Answer(v),
+            Some("palette") => break,
+            Some("error") if matches!(v["code"].as_str(), Some("bad-request" | "unknown-op")) => {
+                let message = v["message"].as_str().unwrap_or_default().to_string();
+                if v["code"] == "unknown-op" && message.contains("palette") {
+                    break;
+                }
+                return Asked::Refused {
+                    code: v["code"].as_str().unwrap_or_default().to_string(),
+                    message,
+                };
+            }
+            _ => {}
+        }
+    }
+    Asked::NoDaemon
+}
+
 /// The daemon's `hello` event (`{"ev":"hello","version","daemon","caps"?}`).
 pub fn hello(socket: &Path) -> Option<Value> {
     ask(socket, None, "hello")

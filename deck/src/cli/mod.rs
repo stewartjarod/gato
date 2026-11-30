@@ -49,7 +49,7 @@ COMMANDS:
     check [deck.json | block-dir]  validate the live deck and every installed block
     doctor [--fix]                 what is wrong and how to fix it; --fix restarts the daemon; all else is a suggestion
     render <control> --out f.png   draw one control to a PNG (or --block <name> --with k=v)
-    ctl devices|page|brightness|reload|press|state   talk to the running daemon
+    ctl devices|page|brightness|reload|press|state|var   talk to the running daemon (var: list|get|set|unset daemon variables)
     secret set|list                keep secrets for blocks in the keyring
     registry build <dir>           regenerate a registry index (registry.json)
 

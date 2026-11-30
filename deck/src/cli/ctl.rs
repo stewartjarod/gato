@@ -7,7 +7,8 @@ use super::out::{clean, CliError};
 use super::{emit_json, Ctx};
 use serde_json::{json, Value};
 
-const USAGE: &str = "usage: gato ctl devices | page <n|next|prev> | brightness <pct> | reload | press <control> | state <key> <json>";
+const USAGE: &str = "usage: gato ctl devices | page <n|next|prev> | brightness <pct> | reload | press <control> | state <key> <json> | var list|get <name>|set <name> <json>|unset <name>";
+const VAR_USAGE: &str = "usage: gato ctl var list | get <name> | set <name> <json> | unset <name>";
 
 pub fn run(ctx: &Ctx, mut args: Args) -> Result<(), CliError> {
     let common = Common::take(&mut args)?;
@@ -93,6 +94,7 @@ pub fn run(ctx: &Ctx, mut args: Args) -> Result<(), CliError> {
                 format!("set state {}", clean(key)),
             )
         }
+        "var" => var(ctx, &rest),
         "press" => {
             let raw = one("a control (5, key:5, dial:1, strip:0, pedal:2)")?;
             let doc = read_doc(ctx);
@@ -107,6 +109,70 @@ pub fn run(ctx: &Ctx, mut args: Args) -> Result<(), CliError> {
         other => Err(CliError::usage(format!(
             "unknown ctl command '{other}'. {USAGE}"
         ))),
+    }
+}
+
+/// `gato ctl var …`: daemon variables (the socket `var` op).
+fn var(ctx: &Ctx, rest: &[String]) -> Result<(), CliError> {
+    let args: Vec<&str> = rest.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        ["list"] => {
+            let ev = ask(ctx, json!({"op": "var", "action": "list"}), "vars")?;
+            let vars = ev["vars"].as_object().cloned().unwrap_or_default();
+            if !emit_json(ctx, &json!({ "vars": vars })) {
+                for (name, value) in &vars {
+                    println!("{} = {}", clean(name), clean(&value.to_string()));
+                }
+                if vars.is_empty() {
+                    println!("no variables");
+                }
+            }
+            Ok(())
+        }
+        ["get", name] => {
+            let ev = ask(
+                ctx,
+                json!({"op": "var", "action": "get", "name": name}),
+                "var",
+            )?;
+            if ev["exists"] != true {
+                return Err(CliError::not_found(format!(
+                    "no variable named {}",
+                    clean(name)
+                )));
+            }
+            let value = &ev["value"];
+            if !emit_json(ctx, &json!({"name": name, "value": value})) {
+                println!("{}", clean(&value.to_string()));
+            }
+            Ok(())
+        }
+        ["set", name, value] => {
+            let value: Value = serde_json::from_str(value).map_err(|e| {
+                CliError::usage(format!("the value must be JSON (quote strings): {e}"))
+            })?;
+            send(
+                ctx,
+                json!({"op": "var", "action": "set", "name": name, "value": value}),
+                format!("set var {}", clean(name)),
+            )
+        }
+        ["unset", name] => send(
+            ctx,
+            json!({"op": "var", "action": "unset", "name": name}),
+            format!("unset var {}", clean(name)),
+        ),
+        _ => Err(CliError::usage(VAR_USAGE)),
+    }
+}
+
+/// Send a query op and return its answer event.
+fn ask(ctx: &Ctx, op: Value, ev: &str) -> Result<Value, CliError> {
+    match daemon_client::query(&ctx.socket, &op, ev) {
+        daemon_client::Asked::Answer(v) => Ok(v),
+        daemon_client::Asked::NoDaemon => Err(not_running()),
+        daemon_client::Asked::Busy => Err(busy()),
+        daemon_client::Asked::Refused { message, .. } => Err(CliError::invalid(clean(&message))),
     }
 }
 
