@@ -74,6 +74,8 @@ extern "C" fn on_stop_signal(sig: libc::c_int) {
 /// Catch SIGTERM and SIGINT (a service stop, Ctrl-C) for the daemon process. The loop then
 /// writes pending variables and ends the process by the same signal, exactly as it ended
 /// before: nothing else of the shutdown changes (no brightness change, no other clean-up).
+/// The catch is one-shot (`SA_RESETHAND`: the kernel puts the default action back as the
+/// handler starts), so a second signal ends a daemon wedged after the first.
 pub fn install_stop_signals() {
     for sig in [libc::SIGTERM, libc::SIGINT] {
         // SAFETY: a zeroed sigaction with an empty mask and a handler that only stores an atomic.
@@ -81,7 +83,7 @@ pub fn install_stop_signals() {
             let mut sa: libc::sigaction = std::mem::zeroed();
             sa.sa_sigaction = on_stop_signal as extern "C" fn(libc::c_int) as usize;
             libc::sigemptyset(&mut sa.sa_mask);
-            sa.sa_flags = libc::SA_RESTART;
+            sa.sa_flags = libc::SA_RESTART | libc::SA_RESETHAND;
             libc::sigaction(sig, &sa, std::ptr::null_mut());
         }
     }

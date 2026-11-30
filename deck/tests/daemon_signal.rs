@@ -64,3 +64,32 @@ fn a_stop_signal_writes_pending_variables_then_ends_the_process_by_that_signal()
         );
     }
 }
+
+/// A daemon that is wedged after the first SIGTERM/SIGINT still dies on the second: the
+/// handler is one-shot, so the signal's default action is back as soon as it ran.
+#[test]
+fn the_first_stop_signal_restores_the_default_action_for_the_next() {
+    gato_deck::daemon::install_stop_signals();
+    let action = |sig| unsafe {
+        let mut old: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(sig, std::ptr::null(), &mut old);
+        old.sa_sigaction
+    };
+    for sig in [libc::SIGTERM, libc::SIGINT] {
+        assert_ne!(action(sig), libc::SIG_DFL, "caught at first");
+    }
+    // Only this test raises, after installing the handler, which only stores the signal.
+    assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
+    assert_eq!(
+        action(libc::SIGTERM),
+        libc::SIG_DFL,
+        "a second SIGTERM kills"
+    );
+    assert_ne!(
+        action(libc::SIGINT),
+        libc::SIG_DFL,
+        "SIGINT still caught once"
+    );
+    // Put SIGTERM back to caught for the rest of this test process.
+    gato_deck::daemon::install_stop_signals();
+}

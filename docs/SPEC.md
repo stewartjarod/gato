@@ -405,7 +405,8 @@ a variable step applies when the sequence reaches it, after earlier waits. There
 `gato ctl var list|get|set|unset` or the `var` op. Persisted to `$XDG_STATE_HOME/gato/vars.json` (folder 0700, file 0600,
 temp file + rename, then the folder is synced; at most one write a second: the first change after a quiet second is
 written at once, later ones within a second, a failed write is retried a second later, and SIGTERM/SIGINT write what is
-left before the process ends by that signal as before). Missing parent folders get the default mode; only the `gato`
+left before the process ends by that signal as before; the catch is one-shot, so a second SIGTERM/SIGINT ends a
+wedged daemon at once). Missing parent folders get the default mode; only the `gato`
 folder is made 0700, and a `gato` that is a symlink or not a folder is refused (nothing written). Read at start through the
 capped regular-file reader (80 KiB, `O_NONBLOCK`, `O_NOFOLLOW`, a regular file); a file that is not an object of valid
 names and values within the caps is renamed to `vars.json.bad` (replacing an older one, logged) and the daemon starts with
