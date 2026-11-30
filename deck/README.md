@@ -173,7 +173,7 @@ Limits, enforced as errors and never as truncation (except the one row that says
 | stream restart backoff | 1 s doubling to 5 min, reset after a 60 s run |
 | stream updates | coalesced to the newest, about 20 a second; over 1000 lines a second for 2 s restarts it |
 | variables (`var`, `set`/`toggle`/`add`, the `var` op) | 256 names of `[a-z0-9_.-]{1,64}`, 64 KiB in all, a text value 256 bytes; past a cap a change is refused and nothing stored |
-| `vars.json` | `$XDG_STATE_HOME/gato/vars.json`, 0700 folder / 0600 file, atomic, at most one write a second; read capped at 80 KiB at start (a broken one is renamed `vars.json.bad`) |
+| `vars.json` | `$XDG_STATE_HOME/gato/vars.json`, 0700 `gato` folder (a symlink is refused) / 0600 file, atomic, at most one write a second and on SIGTERM/SIGINT; read capped at 80 KiB, no symlink, at start (a broken one is renamed `vars.json.bad`, an unreadable one is left alone and not saved over) |
 | `background` sources | 8 per daemon (a shared source counts once; `var` is not a source); the rest run only while shown |
 
 Sources run only while a control using them is on the current page of a connected deck (or on any of its pages when the

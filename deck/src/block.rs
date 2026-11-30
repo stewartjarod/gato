@@ -650,6 +650,10 @@ mod tests {
             "state: var needs a non-empty string 'name'"
         );
         assert!(st(json!({"use": "var", "name": "a", "key": "b"})).is_err());
+        assert_eq!(
+            st(json!({"use": "var", "name": "count.{state.id}"})).unwrap_err(),
+            "state: var 'name': var name 'count.{state.id}' may only use {input.…} values"
+        );
         // `background` comes off the params (so it is not part of the source key).
         let s =
             st(json!({"use": "program", "run": "./t.sh", "mode": "stream", "background": true}))

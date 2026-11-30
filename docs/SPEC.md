@@ -101,7 +101,7 @@ Trigger → Elgato menu rows) are repointed.
 | Teleprompter scripts | `~/.local/share/omarchy-gato/scripts/` | user / PrompterTab |
 | Deck config (decks by serial → model → pages → keys/dials/strip/pedals; brightness; sleep timeout; top-level `handBack`) | `~/.config/omarchy/gato/deck.json` | DeckService's store; written by the DeckTab editor and by the `gato` command, which share `deck.json.lock` |
 | Session memory (last tab, Screen-off flag) | `~/.local/state/gato/state.json` | Service |
-| Daemon variables (`var` state, `set`/`toggle`/`add` actions, the `var` op); a file that cannot be read as variables is renamed `vars.json.bad` and the daemon starts with none | `$XDG_STATE_HOME/gato/vars.json` (default `~/.local/state/gato/`) | gato-deck, within about a second of a change (at most one write a second) |
+| Daemon variables (`var` state, `set`/`toggle`/`add` actions, the `var` op); a file that cannot be read as variables is renamed `vars.json.bad` and the daemon starts with none | `$XDG_STATE_HOME/gato/vars.json` (default `~/.local/state/gato/`) | gato-deck, within about a second of a change (at most one write a second) and on SIGTERM/SIGINT |
 Dirs 0700, files 0600, writes atomic (tmp + rename), debounced 400 ms.
 
 **One-time imports on first run** (read-only on the old files, never modify them): keylights
@@ -280,7 +280,7 @@ against their spec, and an input a block does not declare is rejected.
 | `http` | `url` (template), `path` (dot path into the JSON), `every` (default 60, at least 10), `headers` (name to template) | the JSON object at `path` (anything else: `{"value": …}`) |
 | `clock` | `format` (default `%H:%M`), `date` (default `%a %d %b`); a strftime subset: `%H %M %S %I %p %a %b %d %Y %%`; `tz` (template; an IANA zone from `/usr/share/zoneinfo`, default local time) | `time`, `date` |
 | `gato` | `key`, a native state key pushed by the shell | `{"value": <pushed value>}` (the daemon reads its pushed states; there is no process) |
-| `var` | `name` (template from `{input.*}`; must render to `[a-z0-9_.-]{1,64}`, else the control is an error) | `{"value": <variable>}` (`null` when unset; held by the daemon, no process) |
+| `var` | `name` (template of `{input.*}` only; a secret or empty input is refused; must render to `[a-z0-9_.-]{1,64}`, else the control is an error) | `{"value": <variable>}` (`null` when unset; held by the daemon, no process) |
 
 Any `state` may also say **`background: true`**: the source keeps running, and its state current, while the block is on any
 page of a connected deck, not only the shown one (no action fires off-page; a source script may do its own side effect).
@@ -361,11 +361,13 @@ or a key's change succeeds), a socket change as
 `bad-request`. A change redraws every shown control whose `var` source has that name, at once (no polling). In a `sequence`
 a variable step applies when the sequence reaches it, after earlier waits. There is no automatic clean-up: manage them with
 `gato ctl var list|get|set|unset` or the `var` op. Persisted to `$XDG_STATE_HOME/gato/vars.json` (folder 0700, file 0600,
-temp file + rename, at most one write a second: the first change after a quiet second is written at once, later ones
-within a second, and a normal daemon stop writes what is left; a change in the last second before the process is killed,
-as `systemctl stop` does, can be lost), read at start through the capped regular-file reader
-(80 KiB, `O_NONBLOCK`, a regular file); a file that is not an object of valid names and values within the caps is renamed
-to `vars.json.bad` (replacing an older one, logged) and the daemon starts with none.
+temp file + rename, then the folder is synced; at most one write a second: the first change after a quiet second is
+written at once, later ones within a second, a failed write is retried a second later, and SIGTERM/SIGINT write what is
+left before the process ends by that signal as before). Missing parent folders get the default mode; only the `gato`
+folder is made 0700, and a `gato` that is a symlink or not a folder is refused (nothing written). Read at start through the
+capped regular-file reader (80 KiB, `O_NONBLOCK`, `O_NOFOLLOW`, a regular file); a file that is not an object of valid
+names and values within the caps is renamed to `vars.json.bad` (replacing an older one, logged) and the daemon starts with
+none; one that cannot be read at all (permissions, I/O error, a symlink) is left alone and nothing is saved that run.
 
 **Render** (`render.<slot>`): `icon` (`glyph:X`, `file:PATH`, `asset:FILE`, `url:https://…` or candidates joined by `|`, the first that
 exists wins),
@@ -392,7 +394,8 @@ v1 inline key draws exactly as before.
 - `set`: `{ "type": "set", "var": "<name>", "value": <true|false|number|text> }`; `toggle` with `var` (and no
   `if`/`then`/`else`): `{ "type": "toggle", "var": "<name>" }` flips a `true`/`false` variable (absent becomes `true`);
   `add`: `{ "type": "add", "var": "<name>", "by": <number> }` (absent starts from 0; a dial turn of N ticks adds N × `by`).
-  `var` may use `{input.*}` (`{state.*}` renders empty) and must render to a variable name. See "Variables".
+  `var` may use only `{input.*}` placeholders (no `{state.*}`); an input that is a secret, or that renders empty (missing, optional without a default, `""`), is refused rather than collapsing several controls into one variable such as `count.`; the result must be a variable name. A dial turn of N ticks flips a `toggle` with `var` once. A repeated
+  key in an action object is not an error (the last one counts). `{ "type": "toggle" }` with neither form is an error. See "Variables".
 `command`, `gato`, `hotkey` and `block` have a 10 s deadline; the whole process group is killed on timeout. A dial turn of N
 ticks (at most 20) repeats `command`, `gato` and `hotkey` N times; a `block` action gets the ticks as an argument instead
 and a `sequence` runs once. In a v2 document `{input.*}` and `{state.*}` are available in `command.run` (which then runs without a shell, see

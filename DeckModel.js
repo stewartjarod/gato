@@ -274,9 +274,10 @@ function templateAtoms(tpl) {
     else {
       var j = spanEnd(chars, i)
       if (j < 0) throw new Error("unterminated '{' at position " + i)
-      var err = fieldError(chars.slice(i + 1, j).join(""), i)
+      var inner = chars.slice(i + 1, j).join("")
+      var err = fieldError(inner, i)
       if (err) throw new Error(err)
-      out.push({ at: i, field: true })
+      out.push({ at: i, field: true, path: splitUnquoted(inner, "|")[0].trim() })
       i = j + 1
     }
   }
@@ -526,8 +527,10 @@ function actionErrorIn(a, v2, seqDepth, step) {
     }
     return hotkeyError(a.keys)
   }
-  if (a.type === "set" || a.type === "add" || (a.type === "toggle" && a.var !== undefined)) return varActionError(a, needsV2)
+  // `"var": null` counts as absent (a classic toggle), as in the daemon.
+  if (a.type === "set" || a.type === "add" || (a.type === "toggle" && a.var != null)) return varActionError(a, needsV2)
   if (a.type === "toggle") {
+    if (a.if === undefined) return "toggle needs 'if' with 'then' and 'else', or 'var'"
     inner = needsV2("toggle")
     if (inner) return inner
     inner = exprError(a.if)
@@ -589,11 +592,15 @@ function varActionError(a, needsV2) {
   return null
 }
 
-// A variable action's `var` is a template; without a placeholder it must already be a name.
+// A variable action's `var` is a template of {input.…} values only; without a placeholder it must already be a
+// name (check_name_template in deck/src/vars.rs).
 function varNameTemplateError(tpl) {
-  var inner = templateError(tpl)
-  if (inner) return inner
-  return hasPlaceholder(tpl) ? null : varNameError(tpl)
+  var atoms
+  try { atoms = templateAtoms(tpl) } catch (e) { return e.message }
+  var fields = atoms.filter(function (a) { return a.field === true })
+  if (!fields.length) return varNameError(tpl)
+  if (fields.some(function (f) { return f.path.indexOf("input.") !== 0 })) return "var name '" + tpl + "' may only use {input.…} values"
+  return null
 }
 
 function varNameError(name) {

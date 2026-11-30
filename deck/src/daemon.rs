@@ -58,6 +58,40 @@ const MAX_STATE_BYTES: usize = 1024 * 1024;
 /// Upper bound on repeats for one dial twist.
 const MAX_TICKS: u8 = 20;
 
+/// The stop signal (SIGTERM or SIGINT) caught by [`install_stop_signals`], or 0.
+static STOP_SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+extern "C" fn on_stop_signal(sig: libc::c_int) {
+    // Only an atomic store: async-signal-safe.
+    STOP_SIGNAL.store(sig, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Catch SIGTERM and SIGINT (a service stop, Ctrl-C) for the daemon process. The loop then
+/// writes pending variables and ends the process by the same signal, exactly as it ended
+/// before: nothing else of the shutdown changes (no brightness change, no other clean-up).
+pub fn install_stop_signals() {
+    for sig in [libc::SIGTERM, libc::SIGINT] {
+        // SAFETY: a zeroed sigaction with an empty mask and a handler that only stores an atomic.
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = on_stop_signal as extern "C" fn(libc::c_int) as usize;
+            libc::sigemptyset(&mut sa.sa_mask);
+            sa.sa_flags = libc::SA_RESTART;
+            libc::sigaction(sig, &sa, std::ptr::null_mut());
+        }
+    }
+}
+
+/// End the process by `sig` with its default action, as if it had never been caught.
+fn end_by_signal(sig: i32) -> ! {
+    // SAFETY: restoring the default action and raising the signal the process received.
+    unsafe {
+        libc::signal(sig, libc::SIG_DFL);
+        libc::raise(sig);
+    }
+    std::process::exit(128 + sig)
+}
+
 /// Everything that reaches the event loop.
 pub enum Ev {
     ClientConnected(u64, server::ClientTx),
@@ -187,6 +221,7 @@ pub fn spawn(opts: Options) -> io::Result<Handle> {
         vars: Vars::load(opts.vars),
         var_error: None,
         background_over: BTreeSet::new(),
+        redraw_due: BTreeSet::new(),
         tx: tx.clone(),
         rx,
         enumerator: opts.enumerator,
@@ -408,6 +443,8 @@ struct Daemon {
     var_error: Option<String>,
     /// Background sources over the cap, logged once each time the list changes.
     background_over: BTreeSet<SourceKey>,
+    /// Decks to redraw at the end of this tick (variable changes).
+    redraw_due: BTreeSet<String>,
     /// The latest result of each source, kept across page flips and sleep so a key shows its
     /// last value until the source reports again.
     outcomes: HashMap<SourceKey, LiveOutcome>,
@@ -460,6 +497,11 @@ impl Daemon {
     }
 
     fn on_tick(&mut self) {
+        let sig = STOP_SIGNAL.load(std::sync::atomic::Ordering::SeqCst);
+        if sig != 0 {
+            self.vars.flush();
+            end_by_signal(sig);
+        }
         let now = Instant::now();
         if self.config_due.is_some_and(|t| now >= t) {
             self.reload_config();
@@ -496,6 +538,11 @@ impl Daemon {
             self.update_wanted();
         }
         self.hub.tick(now);
+        if !self.redraw_due.is_empty() {
+            for serial in std::mem::take(&mut self.redraw_due) {
+                self.redraw_deck(&serial);
+            }
+        }
         self.vars.flush_due(now);
     }
 
@@ -1012,7 +1059,8 @@ impl Daemon {
         }
     }
 
-    /// Redraw the decks that show a control reading variable `name`.
+    /// Mark the decks that show a control reading variable `name` for a redraw on this tick
+    /// (a storm of changes costs one redraw per deck per tick).
     fn var_changed(&mut self, name: &str) {
         let serials: BTreeSet<String> = self
             .controls
@@ -1023,25 +1071,19 @@ impl Daemon {
             })
             .map(|(id, _)| id.0.clone())
             .collect();
-        for serial in serials {
-            self.redraw_deck(&serial);
-        }
+        self.redraw_due.extend(serials);
     }
 
     /// The change a variable action makes: its `var` rendered with the control's inputs (never
     /// its state), `add` multiplied by the dial's ticks. `Err` when the name is not valid.
     fn var_action(&self, action: &Action, cx: &ActCx, repeat: u8) -> Option<Result<VarOp, String>> {
-        let empty = Value::Object(Default::default());
+        // The control's inputs as written, so a secret input is recognised and refused.
         let none = BTreeMap::new();
-        let scope = Scope {
-            state: &empty,
-            input: cx.tpl.as_ref().map_or(&none, |c| &c.input),
+        let inputs = match self.controls.resolved.get(&cx.id) {
+            Some(Ok(rc)) => &rc.inputs,
+            _ => &none,
         };
-        let name = |var: &str| -> Result<String, String> {
-            let name = render_str(var, &scope);
-            crate::vars::check_name(&name)?;
-            Ok(name)
-        };
+        let name = |var: &str| crate::vars::render_name(var, inputs);
         Some(match action {
             Action::Set { var, value } => name(var).map(|name| VarOp::Set {
                 name,

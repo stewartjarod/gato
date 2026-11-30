@@ -42,6 +42,55 @@ pub fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
+/// Why a variable name template (an action's `var`, a `var` behavior's `name`) is refused: it
+/// may only use `{input.…}` placeholders, and without one it must already be a name.
+pub fn check_name_template(tpl: &str) -> Result<(), String> {
+    let paths = crate::template::placeholder_paths(tpl)?;
+    if paths.is_empty() {
+        return check_name(tpl);
+    }
+    if paths.iter().any(|p| !p.starts_with("input.")) {
+        return Err(format!("var name '{tpl}' may only use {{input.…}} values"));
+    }
+    Ok(())
+}
+
+/// Render a variable name template with a control's inputs as written. Refused: a placeholder
+/// other than `{input.…}`, a secret input, a placeholder that renders empty (so `count.{input.x}`
+/// never collapses into one shared `count.`), and a result that is not a name.
+pub fn render_name(tpl: &str, inputs: &BTreeMap<String, Value>) -> Result<String, String> {
+    check_name_template(tpl)?;
+    let visible = crate::controls::visible_inputs(inputs);
+    let empty = Value::Object(Map::new());
+    let scope = crate::template::Scope {
+        state: &empty,
+        input: &visible,
+    };
+    let mut name = String::new();
+    for (path, text) in crate::template::render_parts(tpl, &scope)? {
+        if let Some(path) = path {
+            let input = path.strip_prefix("input.").unwrap_or(&path);
+            let top = input.split('.').next().unwrap_or(input);
+            if inputs
+                .get(top)
+                .is_some_and(|v| crate::secrets::secret_name(v).is_some())
+            {
+                return Err(format!(
+                    "var name '{tpl}' cannot use the secret input '{top}'"
+                ));
+            }
+            if text.is_empty() {
+                return Err(format!(
+                    "var name '{tpl}' has an empty value for {{{path}}}"
+                ));
+            }
+        }
+        name.push_str(&text);
+    }
+    check_name(&name)?;
+    Ok(name)
+}
+
 /// Why `v` is not a variable value, if it is not one.
 pub fn check_value(v: &Value) -> Result<(), String> {
     match v {
@@ -136,7 +185,12 @@ impl Vars {
     /// something changes.
     pub fn load(path: PathBuf) -> Vars {
         let mut out = Vars::in_memory();
-        match crate::config::read_regular_capped(&path, MAX_FILE_BYTES, "vars.json", "80 KiB") {
+        match crate::config::read_regular_capped_nofollow(
+            &path,
+            MAX_FILE_BYTES,
+            "vars.json",
+            "80 KiB",
+        ) {
             Ok(text) => match parse_file(&text) {
                 Ok(map) => {
                     for (k, v) in map {
@@ -146,11 +200,21 @@ impl Vars {
                 }
                 Err(e) => keep_bad(&path, &e),
             },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // Missing (or a parent is not a folder yet): nothing saved so far.
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    || e.raw_os_error() == Some(libc::ENOTDIR) => {}
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
                 keep_bad(&path, &e.to_string())
             }
-            Err(e) => log::warn!("vars.json: {e}; starting with no variables"),
+            // Unreadable (permissions, I/O, a symlink): never write over it this run.
+            Err(e) => {
+                log::warn!(
+                    "{}: {e}; starting with no variables and not saving them this run",
+                    path.display()
+                );
+                return out;
+            }
         }
         out.path = Some(path);
         out
@@ -267,7 +331,8 @@ impl Vars {
                     log::warn!("{msg}");
                 }
                 self.write_error = Some(msg);
-                // Try again on the next change.
+                // Try again on the next due flush (at most once a second).
+                self.dirty = true;
             }
         }
     }
@@ -316,18 +381,32 @@ fn keep_bad(path: &Path, why: &str) {
     }
 }
 
-/// Write `bytes` to `path` atomically: the folder is made 0700, a temp file next to it (0600,
-/// never through a symlink) is synced and renamed over `path`.
+/// Write `bytes` to `path` atomically. Missing parents of its folder are made with the default
+/// mode; the folder itself (`gato`) is made 0700, and an existing one must be a real folder, not
+/// a symlink, before it is set to 0700. A temp file next to `path` (0600, never through a
+/// symlink) is synced and renamed over `path`, then the folder is synced.
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     let dir = path
         .parent()
         .ok_or_else(|| std::io::Error::other("no parent folder"))?;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    let meta = std::fs::symlink_metadata(dir)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(std::io::Error::other(format!(
+            "{} is not a real folder",
+            dir.display()
+        )));
+    }
+    if meta.permissions().mode() & 0o777 != 0o700 {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
@@ -344,7 +423,8 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             .open(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
-        std::fs::rename(&tmp, path)
+        std::fs::rename(&tmp, path)?;
+        std::fs::File::open(dir)?.sync_all()
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -599,6 +679,142 @@ mod tests {
         assert_eq!(v.get("a"), Some(&json!(1)));
         assert_eq!(v.get("c.d"), Some(&json!(true)));
         assert!(!bad.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn templated_names_use_only_inputs_and_never_render_empty() {
+        let ok = check_name_template;
+        assert!(ok("count.{input.name}").is_ok());
+        assert!(ok("plain").is_ok());
+        assert_eq!(
+            ok("count.{state.id}").unwrap_err(),
+            "var name 'count.{state.id}' may only use {input.…} values"
+        );
+        assert!(ok("{state}").is_err());
+        assert!(ok("a.{input.x}.{state.y}").is_err());
+        assert!(ok("x{input.a").is_err());
+        let inputs: BTreeMap<String, Value> = [
+            ("name".to_string(), json!("a")),
+            ("empty".to_string(), json!("")),
+            ("key".to_string(), json!("secret:tok")),
+            ("n".to_string(), json!(3)),
+        ]
+        .into();
+        assert_eq!(
+            render_name("count.{input.name}", &inputs).unwrap(),
+            "count.a"
+        );
+        assert_eq!(render_name("c.{input.n}", &inputs).unwrap(), "c.3");
+        assert_eq!(render_name("mode", &inputs).unwrap(), "mode");
+        for (tpl, why) in [
+            (
+                "count.{input.empty}",
+                "var name 'count.{input.empty}' has an empty value for {input.empty}",
+            ),
+            (
+                "count.{input.missing}",
+                "var name 'count.{input.missing}' has an empty value for {input.missing}",
+            ),
+            (
+                "count.{input.key}",
+                "var name 'count.{input.key}' cannot use the secret input 'key'",
+            ),
+            (
+                "count.{state.id}",
+                "var name 'count.{state.id}' may only use {input.…} values",
+            ),
+        ] {
+            assert_eq!(render_name(tpl, &inputs).unwrap_err(), why, "{tpl}");
+        }
+        // A rendered value can still make a bad name.
+        let upper: BTreeMap<String, Value> = [("name".to_string(), json!("A B"))].into();
+        assert!(render_name("count.{input.name}", &upper).is_err());
+    }
+
+    #[test]
+    fn a_failed_write_is_retried_on_the_next_due_flush() {
+        let dir = tmp();
+        // The state folder's parent is a file: writes fail until it is a folder.
+        std::fs::write(dir.join("state"), "x").unwrap();
+        let path = dir.join("state/gato/vars.json");
+        let mut v = Vars::load(path.clone());
+        set(&mut v, "a", json!(1)).unwrap();
+        let t0 = Instant::now();
+        assert!(v.flush_due(t0));
+        assert!(!path.exists());
+        assert!(
+            !v.flush_due(t0 + Duration::from_millis(500)),
+            "rate-limited"
+        );
+        std::fs::remove_file(dir.join("state")).unwrap();
+        assert!(v.flush_due(t0 + Duration::from_secs(1)), "retried");
+        assert_eq!(Vars::load(path).get("a"), Some(&json!(1)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_file_is_never_overwritten() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp();
+        let path = dir.join("vars.json");
+        std::fs::write(&path, r#"{"a": 1}"#).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&path).is_ok() {
+            // Running as root: permissions do not stop the read; nothing to test.
+            std::fs::remove_dir_all(&dir).unwrap();
+            return;
+        }
+        let mut v = Vars::load(path.clone());
+        set(&mut v, "b", json!(2)).unwrap();
+        v.flush();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"a": 1}"#);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_symlinked_state_folder_or_file_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp();
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir(dir.join("state")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.join("state/gato")).unwrap();
+        let mut v = Vars::load(dir.join("state/gato/vars.json"));
+        set(&mut v, "a", json!(1)).unwrap();
+        v.flush();
+        assert!(!elsewhere.join("vars.json").exists());
+        let mode = std::fs::metadata(&elsewhere).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755, "no chmod through the link");
+
+        // A symlinked vars.json is not read (and so not written over).
+        let real = dir.join("real.json");
+        std::fs::write(&real, r#"{"a": 1}"#).unwrap();
+        std::fs::create_dir(dir.join("s2")).unwrap();
+        std::os::unix::fs::symlink(&real, dir.join("s2/vars.json")).unwrap();
+        let mut v = Vars::load(dir.join("s2/vars.json"));
+        assert!(v.get("a").is_none());
+        set(&mut v, "b", json!(2)).unwrap();
+        v.flush();
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), r#"{"a": 1}"#);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn existing_parents_keep_their_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp();
+        let state = dir.join("state");
+        std::fs::create_dir(&state).unwrap();
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut v = Vars::load(state.join("gato/vars.json"));
+        set(&mut v, "a", json!(1)).unwrap();
+        v.flush();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&state), 0o755);
+        assert_eq!(mode(&state.join("gato")), 0o700);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

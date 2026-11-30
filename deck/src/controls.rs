@@ -164,8 +164,8 @@ impl Controls {
         let r = r.and_then(|rc| {
             if let Some(state) = rc.state.as_ref().filter(|s| s.behavior == "var") {
                 let name = state.params.get("name").and_then(Value::as_str);
-                let name = render_param(name.unwrap_or_default(), &rc);
-                crate::vars::check_name(&name).map_err(|e| format!("state: {e}"))?;
+                let name = crate::vars::render_name(name.unwrap_or_default(), &rc.inputs)
+                    .map_err(|e| format!("state: {e}"))?;
                 var_name = Some(name);
             }
             Ok(rc)
@@ -358,7 +358,9 @@ mod tests {
         let keys = json!({
             "0": {"use": "counter-var"},
             "1": {"use": "counter-var", "with": {"name": "b"}},
-            "2": {"use": "counter-var", "with": {"name": "Bad Name"}}
+            "2": {"use": "counter-var", "with": {"name": "Bad Name"}},
+            "3": {"use": "counter-var", "with": {"name": ""}},
+            "4": {"use": "counter-var", "with": {"name": "secret:tok"}}
         });
         let c = resolve_file(Some(&file(2, keys)), &store());
         let id = |i| ("S1".to_string(), 0, "key", i);
@@ -369,6 +371,16 @@ mod tests {
             c.errors[&id(2)].message,
             "state: var name 'count.Bad Name' must match [a-z0-9_.-]{1,64}"
         );
+        // Never collapsed into one shared `count.` variable.
+        assert_eq!(
+            c.errors[&id(3)].message,
+            "state: var name 'count.{input.name}' has an empty value for {input.name}"
+        );
+        assert_eq!(
+            c.errors[&id(4)].message,
+            "state: var name 'count.{input.name}' cannot use the secret input 'name'"
+        );
+        assert_eq!(c.vars.len(), 2);
         // A variable is not a running source.
         assert!(c.sources.is_empty());
     }

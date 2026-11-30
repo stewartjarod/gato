@@ -282,8 +282,8 @@ The value Gato's shell pushes under `key` (`lights.on`, `lights.brightness`, `li
 }
 ```
 
-The daemon variable named by `name` arrives as `state.value` (`null` until something sets it). `name` may use
-`{input.*}` and must come out as `[a-z0-9_.-]{1,64}`; otherwise the control shows `!`. No process runs. See "Variables".
+The daemon variable named by `name` arrives as `state.value` (`null` until something sets it). `name` may use only `{input.*}` placeholders (no `{state.*}`); an input that is a secret, or that renders empty (missing, optional without a default, `""`), is refused rather than collapsing several controls into one variable such as `count.`,
+and the result must be `[a-z0-9_.-]{1,64}`; otherwise the control shows `!`. No process runs. See "Variables".
 
 ## Variables
 
@@ -292,19 +292,21 @@ the daemon and keyed by name, so two keys reading `count.a` show the same number
 `name` inputs count separately.
 
 - Read one with `{ "use": "var", "name": "<name>" }`; its `state.value` is the value.
-- Change them with actions (each `var` may use `{input.*}`; `{state.*}` renders empty):
+- Change them with actions (each `var` may use only `{input.*}` placeholders (no `{state.*}`); an input that is a secret, or that renders empty (missing, optional without a default, `""`), is refused rather than collapsing several controls into one variable such as `count.`):
   - `{ "type": "set", "var": "mode", "value": "work" }`: the value is `true`, `false`, a number or text of at most 256 bytes.
   - `{ "type": "toggle", "var": "muted" }`: flips `true`/`false`; an unset one becomes `true`. (A `toggle` with `if`, `then`
-    and `else` is the other toggle; one action cannot have both.)
+    and `else` is the other toggle; one action cannot have both, and `{ "type": "toggle" }` alone is an error.) A dial turn
+    of N ticks flips it once.
   - `{ "type": "add", "var": "count", "by": 1 }`: adds to a number; an unset one starts from 0. A dial turn of N ticks adds
     N × `by`.
+- In an action object a repeated key is not an error: the last one counts.
 - A change redraws every key showing that variable at once (no polling). In a `sequence` a variable step applies when the
   sequence reaches it, after the waits before it.
 - **Caps:** at most 256 variables and 64 KiB in all (the size of `vars.json`). A change past a cap, `toggle` on a
   non-bool, `add` on a non-number or a name that does not render to `[a-z0-9_.-]{1,64}` changes nothing; the deck's
   clients get an `error` event (code `var`) and the daemon log says why, once until the message changes.
 - They survive restarts in `~/.local/state/gato/vars.json` (`$XDG_STATE_HOME`; folder 0700, file 0600, written within about a
-  second of a change, at most once a second). There is no automatic clean-up: `gato ctl var list`, `get <name>`, `set <name> <json>` and
+  second of a change, at most once a second, and on SIGTERM/SIGINT before the daemon exits). There is no automatic clean-up: `gato ctl var list`, `get <name>`, `set <name> <json>` and
   `unset <name>` (or the socket `var` op) manage them.
 
 ## Background sources

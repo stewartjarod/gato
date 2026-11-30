@@ -243,6 +243,33 @@ pub fn render_str(tpl: &str, scope: &Scope) -> String {
     out
 }
 
+/// The field path of every placeholder (`input.name`, `state.a.b`), in order. Fails like
+/// [`check_template`].
+pub fn placeholder_paths(tpl: &str) -> Result<Vec<String>, String> {
+    Ok(parse_template(tpl, true)?
+        .into_iter()
+        .filter_map(|p| match p {
+            Part::Field { path, .. } => Some(path),
+            Part::Lit(_) => None,
+        })
+        .collect())
+}
+
+/// A template rendered part by part: `(None, text)` for literal text, `(Some(path), text)` for
+/// a placeholder and what it rendered to. Fails like [`check_template`].
+pub fn render_parts(tpl: &str, scope: &Scope) -> Result<Vec<(Option<String>, String)>, String> {
+    Ok(parse_template(tpl, true)?
+        .into_iter()
+        .map(|p| match p {
+            Part::Lit(s) => (None, s),
+            Part::Field { path, filters } => {
+                let text = render_field(&path, &filters, scope);
+                (Some(path), text)
+            }
+        })
+        .collect())
+}
+
 /// Whether a template has a `{…}` placeholder (`{{` does not count). Fails like
 /// [`check_template`].
 pub fn has_placeholder(tpl: &str) -> Result<bool, String> {

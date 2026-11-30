@@ -226,12 +226,10 @@ pub fn validate_params(behavior: &str, params: &Map<String, Value>) -> Result<()
         "var" => {
             known_params(behavior, params, &["name"])?;
             string_param(behavior, params, "name", true)?;
-            // A fixed name is checked now; a templated one once rendered with the inputs.
+            // A fixed name is checked now; a templated one may use only `{input.…}` and is
+            // checked again once rendered with the inputs.
             let name = params["name"].as_str().unwrap_or_default();
-            if !has_placeholder(name)? {
-                crate::vars::check_name(name).map_err(|e| format!("var 'name': {e}"))?;
-            }
-            Ok(())
+            crate::vars::check_name_template(name).map_err(|e| format!("var 'name': {e}"))
         }
         "clock" => {
             known_params(behavior, params, &["format", "date", "tz"])?;

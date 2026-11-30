@@ -198,6 +198,8 @@ pub enum Action {
     },
 }
 
+/// Why a `toggle` has neither shape.
+const TOGGLE_NEEDS: &str = "toggle needs 'if' with 'then' and 'else', or 'var'";
 /// Why a `toggle` has both shapes.
 const TOGGLE_BOTH: &str = "toggle takes 'if' with 'then' and 'else', or 'var' alone";
 
@@ -234,7 +236,8 @@ fn var_action(v: &Value) -> Option<Result<Action, String>> {
                 by: by.clone(),
             }),
         },
-        "toggle" if obj.contains_key("var") => {
+        // `"var": null` counts as absent (a classic toggle).
+        "toggle" if obj.get("var").is_some_and(|v| !v.is_null()) => {
             if ["if", "then", "else"].iter().any(|k| obj.contains_key(*k)) {
                 Err(TOGGLE_BOTH.into())
             } else {
@@ -243,18 +246,15 @@ fn var_action(v: &Value) -> Option<Result<Action, String>> {
                     .ok_or_else(|| "toggle 'var' must be text".into())
             }
         }
+        "toggle" if !obj.contains_key("if") => Err(TOGGLE_NEEDS.into()),
         _ => return None,
     })
 }
 
-/// A variable action's `var`: a template; without a placeholder it must already be a name.
+/// A variable action's `var`: a template of `{input.…}` values only; without a placeholder it
+/// must already be a name.
 fn check_var_target(kind: &str, var: &str) -> Result<(), String> {
-    let templated =
-        crate::template::has_placeholder(var).map_err(|e| format!("{kind} 'var': {e}"))?;
-    if !templated {
-        crate::vars::check_name(var).map_err(|e| format!("{kind} 'var': {e}"))?;
-    }
-    Ok(())
+    crate::vars::check_name_template(var).map_err(|e| format!("{kind} 'var': {e}"))
 }
 
 /// A live-source script: prints `{"text","icon","color","state"}` JSON every `every` seconds.
@@ -629,6 +629,20 @@ pub fn read_regular_capped(
         .map_err(|_| Error::new(ErrorKind::InvalidData, format!("{name} is not valid UTF-8")))
 }
 
+/// [`read_regular_capped`] that does not follow a symlink at the end of `path` (the open fails
+/// instead): for files the daemon itself owns, such as `vars.json`.
+pub fn read_regular_capped_nofollow(
+    path: &Path,
+    max: u64,
+    name: &str,
+    max_text: &str,
+) -> std::io::Result<String> {
+    use std::io::{Error, ErrorKind};
+    let bytes = read_capped(path, max, name, max_text, libc::O_NOFOLLOW)?;
+    String::from_utf8(bytes)
+        .map_err(|_| Error::new(ErrorKind::InvalidData, format!("{name} is not valid UTF-8")))
+}
+
 /// [`read_regular_capped`] for a binary file (a font): the same checks, the bytes as they are.
 pub fn read_regular_capped_bytes(
     path: &Path,
@@ -636,11 +650,21 @@ pub fn read_regular_capped_bytes(
     name: &str,
     max_text: &str,
 ) -> std::io::Result<Vec<u8>> {
+    read_capped(path, max, name, max_text, 0)
+}
+
+fn read_capped(
+    path: &Path,
+    max: u64,
+    name: &str,
+    max_text: &str,
+    extra_flags: i32,
+) -> std::io::Result<Vec<u8>> {
     use std::io::{Error, ErrorKind, Read};
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NONBLOCK)
+        .custom_flags(libc::O_NONBLOCK | extra_flags)
         .open(path)?;
     if !file.metadata()?.is_file() {
         return Err(Error::new(
