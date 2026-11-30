@@ -459,6 +459,21 @@ v1 inline key draws exactly as before.
   failed: <reason>` (never the password) and shows the key's error face for 1.5 s. The `gato add` confirmation lists each
   as `obs <request> <data>` under the commands, and `gato info` and the confirmation show an `obs` state as "OBS
   websocket (ws://) at <host>, port <port>" with the hosts.
+- `hotkey` with `window`: `{ "type": "hotkey", "keys": "CTRL SHIFT, M", "window": "<class>" }` sends the keys to a window
+  of that class without focusing it. v2 only (`hotkey 'window' needs version 2`); a non-text value is `hotkey 'window'
+  must be text`. `window` is a template of `{input.*}` only; written out, and again once rendered, it must be
+  `[A-Za-z0-9._-]`, at most 128 characters, not starting with `.` or `-`, without `..` (the launch block's class rule;
+  the editor uses the same messages). On the action worker: `hyprctl -j clients` (2 s, 1 MiB, through the bounded
+  runner) is parsed as a JSON array, windows with `"mapped": false` or an address other than `0x` plus 1-16 hex digits
+  are skipped, the class matches exactly ignoring ASCII case, and among several the lowest non-negative `focusHistoryID`
+  wins (none or negative comes last). Then `hyprctl -q eval "hl.dispatch(hl.dsp.send_key_state({ mods = '…', key =
+  '…', state = 'down', window = 'address:0x…' }))"`, 50 ms, and the same with `state = 'up'` (the up is sent even when
+  the down failed, or past the action's cap). Only the checked address and the hotkey's key and modifier names reach the
+  Lua source. No match is "not running": nothing is sent (never the focused window), the log line names the class only,
+  and the key's error face shows for 1.5 s; a rendered class or key spec that fails the check is refused the same way
+  before `hyprctl` runs at all. A dial turn of N ticks looks the window up once and sends N down/up pairs. At most one
+  send per control in flight (shared with `http` and `obs`); in a sequence, a control's window hotkeys share one claim.
+  `hyprctl` is a `PATH` lookup, as for the other hotkeys.
 `command`, `gato`, `hotkey` and `block` have a 10 s deadline; the whole process group is killed on timeout. A dial turn of N
 ticks (at most 20) repeats `command`, `gato` and `hotkey` N times; a `block` action gets the ticks as an argument instead
 and a `sequence` runs once. In a v2 document `{input.*}` and `{state.*}` are available in `command.run` (which then runs without a shell, see

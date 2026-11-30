@@ -210,6 +210,12 @@ A key is either hand-written (`icon`, `label`, `color`, `action`, `stateFrom`, `
 | `page` | `{"type":"page","to":1}` or `"next"` / `"prev"` |
 | `gato` | `{"type":"gato","method":"lightsToggle"}` |
 | `hotkey` | `{"type":"hotkey","keys":"SUPER, Return"}` |
+| `hotkey` to a window | `{"type":"hotkey","keys":"CTRL SHIFT, M","window":"discord"}` |
+
+A `hotkey` with `window` (v2) sends the keys to a window of that class while another app keeps the focus, for example
+mute in Discord from any workspace. If no window of that class is open, nothing is sent (never to the focused window
+instead) and the key shows its error face. Some apps ignore keys while they are not focused, so check each app by hand
+before you rely on it. See [docs/BLOCKS.md](docs/BLOCKS.md#a-hotkey-sent-to-a-window).
 
 `toggle`, `sequence`, `back` and `block` are v2 actions; see [docs/BLOCKS.md](docs/BLOCKS.md#actions-beyond-command).
 

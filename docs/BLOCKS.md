@@ -423,10 +423,30 @@ state (every field missing), so `state.x` is false but `not state.x` is true.
 - `sequence` waits sum to at most 10 s, nest at most 2 deep, and the whole sequence is killed at 10 s.
 - `http` sends one request, see below.
 - `obs` sends one request to OBS, see below.
+- `hotkey` with `window` sends the keys to a window of that class instead of the focused one, see below.
 - `block` runs the block's own script as `<script> act <input> [ticks]` with the inputs in `GATO_INPUT_*` and the control in
   `GATO_CONTROL` (below). Set `"act": "./x.sh"`
   in `block.json`, or let the `program` state's relative `run` double as the script. `{ "type": "block" }` passes the input that
   fired (`press`, `cw`, ...); `{ "type": "block", "input": "mute" }` passes that name.
+
+### A hotkey sent to a window
+
+`{ "type": "hotkey", "keys": "CTRL SHIFT, M", "window": "discord" }` sends the keys to a window of class `discord`
+while another app keeps the focus (mute in Discord, Meet or Zoom from any workspace). Leave `window` out and the keys go
+to the focused window as before.
+
+- `window` is a window class as `hyprctl clients` shows it: letters, digits, `.`, `_` and `-`, not starting with `.` or
+  `-`, no `..`, at most 128 characters. It may use `{input.*}` values only (`"window": "{input.app}"`), and the rendered
+  class is checked the same way. Needs version 2 in `deck.json`.
+- Right before sending, the daemon reads `hyprctl -j clients` (2 s, 1 MiB) and picks the window whose class matches
+  exactly, ignoring case; with several, the one focused most recently. No such window means the app is not running:
+  nothing is sent (never to the focused window instead), the log says `hotkey to window '<class>' not sent: not
+  running`, and the key shows its error face for 1.5 s.
+- The keys go down, stay down 50 ms and come back up (`hl.dsp.send_key_state` with that window's address), like
+  Omarchy's own bindings do, so a modifier never sticks. A dial turn of N ticks looks the window up once and sends the
+  keys N times. At most one send per control is in flight; a press meanwhile is dropped.
+- Some apps ignore keys while they are not focused (some Chromium and Electron pages, games). Check each app by hand
+  before you rely on it. Apps with their own global shortcuts (Discord, OBS) are the ones this is meant for.
 
 ### The http action
 
@@ -536,7 +556,8 @@ Auto page switching is on the page, not the block: `"pages": [ { "name": "Browse
   64 characters, variables 256 and 64 KiB in all (a value at most 256 bytes), background sources 8, OBS messages 1 MiB,
   64 OBS requests waiting per connection, `obs` action text 256 bytes. The socket takes lines of at most 64 KiB, 16 clients, and 16 unhandled lines per client.
   **Deadlines:** poll min(`every`, 20) s, `command`/`gato`/`hotkey`/`block` 10 s, `sequence` 10 s, `http` 5 s (plus at
-  most 2 s to look up a `.local` name), OBS connect and identify 10 s, `obs` request 10 s.
+  most 2 s to look up a `.local` name), OBS connect and identify 10 s, `obs` request 10 s, the window lookup of a
+  `hotkey` with `window` 2 s (1 MiB of `hyprctl -j clients` output).
 - A bad block disables only its own controls (the `!` face, plus a `block-error` event on the socket). It never takes the
   deck down.
 - Sources run only while a control using them is on the current page of a connected deck (any page with

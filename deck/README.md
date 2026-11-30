@@ -123,7 +123,9 @@ Actions:
   as `hyprctl -q eval "hl.dispatch(hl.dsp.send_shortcut({ mods = 'SUPER', key = 'Return' }))"`.
   On this Hyprland (0.56, Lua config) the old `hyprctl dispatch sendshortcut …` form is rejected.
   The Lua call is the same one the user's `bindings.lua` already uses. Only letters, digits and `_` are
-  accepted in keys and modifiers.
+  accepted in keys and modifiers. In v2, `"window": "<class>"` sends the keys to the newest window of that class
+  without focusing it (`hyprctl -j clients`, then `send_key_state` down, 50 ms, up, to its address); no such window
+  sends nothing and shows the error face. See docs/BLOCKS.md.
 - `page`: `N`, `"next"` or `"prev"` (wraps).
 
 Schema v2 adds `toggle` (pick an action by an expression on `state`), `sequence` (steps and `wait`s, 10 s in all, two
@@ -162,6 +164,7 @@ Limits, enforced as errors and never as truncation (except the one row that says
 | poll output / stream line | 64 KiB / 16 KiB |
 | poll deadline | min(`every`, 20) s |
 | `command`, `gato`, `hotkey`, `block` action; a whole `sequence` | 10 s |
+| `hotkey` with `window` | window lookup `hyprctl -j clients` 2 s and 1 MiB; each `hyprctl eval` 2 s; keys held 50 ms; at most one in flight per control |
 | `file` source | 64 KiB, regular file, no symlink at the end |
 | `http` source | `https` (or `http` to a LAN host), host in `hosts`, 5 s, 256 KiB, no redirects, at least 10 s between polls |
 | `http` action | `POST`/`PUT`, same host rules (a `deck.json` action: literal url, any `https` host or a LAN host), 5 s, body 64 KiB, response read up to 64 KiB and discarded (status only), no redirects, one request per press, at most one in flight per control; no `Host`/`Content-Length`/`Transfer-Encoding` headers; a failure shows the error face for 1.5 s |
