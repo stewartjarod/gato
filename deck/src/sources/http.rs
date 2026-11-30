@@ -392,7 +392,7 @@ pub struct HttpRequest {
 /// The reason in a URL check error on `url`, without the URL (log lines name the host, never
 /// the path): the check's `"<url>: "` prefix (or its escaped form, for a refused character) is
 /// cut off, and anything else becomes a fixed phrase.
-fn reason(url: &str, e: String) -> String {
+pub fn url_reason(url: &str, e: String) -> String {
     let plain = format!("{url}: ");
     let escaped = format!("{}: ", url.escape_debug());
     match e.strip_prefix(&plain).or_else(|| e.strip_prefix(&escaped)) {
@@ -416,7 +416,7 @@ impl HttpRequest {
             Some(hosts) => check_url(&self.url, hosts),
             None => parse_url(&self.url),
         }
-        .map_err(|e| reason(&self.url, e))?;
+        .map_err(|e| url_reason(&self.url, e))?;
         let mut opts = lan_opts(&url, &self.resolver)?;
         let mut headers = resolve_headers(&self.headers, &self.inputs, secrets)?;
         opts.request = Some(self.method);
@@ -433,7 +433,8 @@ impl HttpRequest {
                 }
                 opts.data = Some(text.clone());
             }
-            None => opts.data = Some(String::new()),
+            // No body: no data and no Content-Type (curl sends the bare method).
+            None => {}
         }
         let config = curl_config_with(&url, &headers, &opts)?;
         let extra = ["-o", "/dev/null", "-w", "%{http_code}"].map(std::ffi::OsStr::new);

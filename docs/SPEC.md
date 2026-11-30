@@ -328,11 +328,13 @@ Rules a block author must know:
   redirects; 5 s timeout; 256 KiB body cap for a source). The URL must be `https`, or `http` to a LAN host, and its host
   must be in the block's `hosts` (both rules apply; case-insensitive). Anything else is refused.
   - A **LAN host** is `localhost`, a loopback or private IPv4 literal (`127/8`, `10/8`, `172.16/12`, `192.168/16`,
-    link-local `169.254/16`) or a `<labels>.local` name. An input-bound `hosts` entry takes the control's value, which must
-    be a bare LAN host (no scheme, user name, port, path or IPv6 literal; lower-cased); otherwise, or when the input holds a
+    link-local `169.254/16`), `[::1]`, or a `<labels>.local` name (`100.64/10` is not). An input-bound `hosts` entry takes
+    the control's value (trimmed once at resolve time, so templates render the trimmed value), which must be a bare LAN
+    host (no scheme, user name, port, path or IPv6 literal; lower-cased; never `169.254.169.254`); otherwise, or when the input holds a
     secret or is unset, the control is an error. A public host needs a literal entry.
   - A `.local` name is resolved by the daemon (`getaddrinfo`) once per request on the worker thread, 2 s deadline, at most
-    4 lookups in flight. Every address must be loopback or private (IPv4 as above; IPv6 `::1`, `fe80::/10`, `fc00::/7`;
+    4 lookups in flight. Every address must be loopback or private and not `169.254.169.254` (IPv4 as above; IPv6 `::1`,
+    `fe80::/10`, `fc00::/7`;
     IPv4-mapped by its IPv4 address), else the request is refused without contacting anything. curl is then pinned to the
     first IPv4 address (`resolve = "host:port:addr"`), so it never resolves the name itself (no DNS rebinding). Requests
     to any LAN host set `noproxy = "*"` (a proxy from the environment is never used for them) and `--proto =http,https`;
@@ -410,15 +412,19 @@ v1 inline key draws exactly as before.
 - `http`: `{ "type": "http", "method": "POST"|"PUT", "url": "<template>", "headers": { "<name>": "<template>" }, "body": <json>|"<text>" }`.
   Unknown keys are an error. `url`, header values and every string in `body` (not object keys) are templates of `{input.*}`
   only. `body` JSON is sent compact as `application/json`, text as `text/plain; charset=utf-8` (a `Content-Type` header
-  wins), at most 64 KiB as written and as rendered, with curl's `data-raw` (no `@file`). Header names are HTTP tokens and
-  values one line; a value of exactly `secret:<name>` or a template using a secret input is resolved on the worker right
+  wins), at most 64 KiB as written and as rendered, with curl's `data-raw` (no `@file`); no `body` sends no body and no
+  `Content-Type`. Header names are HTTP tokens other than `Host`, `Content-Length` and `Transfer-Encoding`
+  (case-insensitive), values one line; a value of exactly `secret:<name>` or a template using a secret input is resolved on the worker right
   before the request. A secret input in `url` or `body` makes the control an error. Host rules: HTTP scope above, against
-  the block's `hosts`. Written in `deck.json`, the `url` must have no placeholder and is not held to any `hosts` list
+  the block's `hosts`. Written in `deck.json`, the `url` must have no placeholder, must pass the URL check at load (the
+  error is `http 'url': <reason>`, the editor's too), and is not held to any `hosts` list
   (`https` to any host, `http` to a LAN host, `.local` pinned as above). 5 s (`--max-time`), plus at most 2 s for a name
   lookup; the response is read up to 64 KiB (`--max-filesize`) into `/dev/null` and only `%{http_code}` is kept; no
-  redirects. One request per press (dial ticks do not repeat it). A status outside 200-299, a refusal or a curl failure
+  redirects. One request per press (dial ticks do not repeat it) and at most one in flight per control: a press (or a
+  sequence step) while one is pending sends nothing and logs once. A status outside 200-299, a refusal or a curl failure
   logs `http action to <host>: status <code>` or `… failed: <reason>` (no path, query, headers or body) and shows the key's
-  error face (`!`) for 1.5 s; other controls only log.
+  error face (`!`) for 1.5 s (a config reload clears it); other controls only log. The `gato add` confirmation lists each
+  as `http <METHOD> <url as written>` under the commands.
 `command`, `gato`, `hotkey` and `block` have a 10 s deadline; the whole process group is killed on timeout. A dial turn of N
 ticks (at most 20) repeats `command`, `gato` and `hotkey` N times; a `block` action gets the ticks as an argument instead
 and a `sequence` runs once. In a v2 document `{input.*}` and `{state.*}` are available in `command.run` (which then runs without a shell, see

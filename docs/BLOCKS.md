@@ -237,17 +237,19 @@ A block for a LAN service (Home Assistant, a NAS, n8n) cannot know its address, 
 ```
 
 - The value must be on your network: `localhost`, a loopback or private IPv4 address (`127.x`, `10.x`, `172.16.x`-`172.31.x`,
-  `192.168.x`, link-local `169.254.x`) or a `.local` name. A bare host only: no scheme, user name, port (the URL carries the
-  port, 1-65535), path or IPv6 address. Anything else (a public name, `8.8.8.8`, a secret) makes that control an error
+  `192.168.x`, link-local `169.254.x` except the cloud metadata address `169.254.169.254`) or a `.local` name. Not CGNAT
+  `100.64.x`. A bare host only: no scheme, user name, port (the URL carries the port, 1-65535), path or IPv6 address.
+  Spaces around it are trimmed, and the URL uses the trimmed value. Anything else (a public name, `8.8.8.8`, a secret) makes that control an error
   (`!` and `block-error`).
 - A placeholder must be the whole entry: `"{input.sub}.example.com"` is refused, so an input can never pick a public host.
   A public endpoint still needs a literal entry.
 - Plain `http` reaches only such hosts (literal or input-bound); `https` reaches them too, and any literal host.
 - A `.local` name is looked up by the daemon once per request (2 s deadline), every address it gives must be loopback or
-  private (IPv4 as above, IPv6 `::1`, `fe80::/10`, `fc00::/7`), and curl is pinned to the first IPv4 address
+  private (IPv4 as above, never `169.254.169.254`; IPv6 `::1`, `fe80::/10`, `fc00::/7`), and curl is pinned to the first IPv4 address
   (`--resolve`), so a name that points at a public address, now or later (DNS rebinding), is refused and never contacted.
   Requests to these hosts never use a proxy from the environment.
-- `gato info` and the `gato add` confirmation show such an entry as "a host you choose on your network (input `host`)".
+- `gato info` and the `gato add` confirmation show such an entry as "a host you choose on your network (input `host`)",
+  and the confirmation lists every `http` action as `http <METHOD> <url as written>` under the commands it can run.
 
 ### clock
 
@@ -388,19 +390,22 @@ state (every field missing), so `state.x` is false but `not state.x` is true.
 - `method` is `POST` or `PUT`. `url`, header values and the strings inside `body` are templates of `{input.…}` values (no
   `{state.…}`); write `{{` for a literal brace. `body` is JSON (sent as `application/json`) or a string (sent as
   `text/plain; charset=utf-8`), at most 64 KiB; a `Content-Type` header overrides the type. It is sent exactly as written
-  (a leading `@` is just a character).
+  (a leading `@` is just a character). Without `body` the request has no body and no `Content-Type`. Headers may not set
+  `Host`, `Content-Length` or `Transfer-Encoding`.
 - Secrets go in headers only: a header value may be `"secret:<name>"` or use a secret input (`Bearer {input.token}`); both
   are looked up right before the request and reach curl on stdin, never its command line, the environment or a log. A
   `url` or `body` that uses an input holding a secret makes the control an error.
 - The host follows the `http` source rules: it must be in the block's `hosts` (literal, or input-bound on your network),
   `https`, or plain `http` to a host on your network, with `.local` names looked up and pinned.
 - 5 s, no redirects (a 3xx is just a status), the response read up to 64 KiB and thrown away: only the status counts. One
-  request per press (a dial turn of several ticks still sends one). A status outside 200-299, a timeout or a refused host
+  request per press (a dial turn of several ticks still sends one), and at most one in flight per control: a press while
+  the last request is still waiting sends nothing (one log line). A status outside 200-299, a timeout or a refused host
   shows the key's error face for 1.5 s and logs one line with the host and the status or reason (never the path, query,
-  headers or body). Inside a `sequence` it runs in step order like any step.
+  headers or body). A config reload clears any error face. Inside a `sequence` it runs in step order like any step.
 - In `deck.json` (a key's `action`, a dial's `cw`, an `on` entry) the `url` must be written out in full, without
-  placeholders: since you typed it, it may name any `https` host, or a host on your network over plain `http`; it is not
-  held to a block's `hosts`. Inline actions need `"version": 2`.
+  placeholders, and it is checked at load like a request (scheme, host, port, plain `http` only to your network; the
+  editor says the same): since you typed it, it may name any `https` host, or a host on your network over plain `http`;
+  it is not held to a block's `hosts`. Inline actions need `"version": 2`.
 
 ### `GATO_CONTROL`: which control a script runs for
 

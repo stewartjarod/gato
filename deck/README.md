@@ -163,8 +163,8 @@ Limits, enforced as errors and never as truncation (except the one row that says
 | `command`, `gato`, `hotkey`, `block` action; a whole `sequence` | 10 s |
 | `file` source | 64 KiB, regular file, no symlink at the end |
 | `http` source | `https` (or `http` to a LAN host), host in `hosts`, 5 s, 256 KiB, no redirects, at least 10 s between polls |
-| `http` action | `POST`/`PUT`, same host rules (a `deck.json` action: literal url, any `https` host or a LAN host), 5 s, body 64 KiB, response read up to 64 KiB and discarded (status only), no redirects, one request per press; a failure shows the error face for 1.5 s |
-| input-bound host (`"{input.host}"`) | `localhost`, a private IPv4 literal or a `.local` name; no port, user name or IPv6 literal |
+| `http` action | `POST`/`PUT`, same host rules (a `deck.json` action: literal url, any `https` host or a LAN host), 5 s, body 64 KiB, response read up to 64 KiB and discarded (status only), no redirects, one request per press, at most one in flight per control; no `Host`/`Content-Length`/`Transfer-Encoding` headers; a failure shows the error face for 1.5 s |
+| input-bound host (`"{input.host}"`) | `localhost`, a private IPv4 literal (not `169.254.169.254`) or a `.local` name; no port, user name or IPv6 literal; trimmed |
 | `.local` name lookup | once per request, 2 s, at most 4 at once; every address loopback/private, else refused; curl pinned to the checked IPv4 address, no proxy |
 | cover art | 2 MiB, PNG or JPEG signature, newest 200 cached |
 | cover art URL | `https` from a public host only: plain `http`, literal loopback/private/link-local IPs, dotless names (`localhost`, LAN names), `*.localhost` and `*.local` are refused; at most 1024 × 1024 px |

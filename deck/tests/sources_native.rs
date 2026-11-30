@@ -527,6 +527,17 @@ fn http_action_sends_method_headers_and_body_and_reads_only_the_status() {
     assert!(req.contains("\r\nX-Room: desk\r\n"), "{req}");
     assert!(req.contains("\r\nContent-Type: text/plain\r\n"), "{req}");
     assert!(req.ends_with("\r\n\r\n@/etc/passwd\nline two"), "{req}");
+    // No body: the bare method, with no data and no Content-Type.
+    r.body = None;
+    r.headers.clear();
+    assert_eq!(
+        r.send(&gato_deck::secrets::Secrets::on_path(""), soon()),
+        Ok(201)
+    );
+    let req = String::from_utf8(got.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
+    assert!(req.starts_with("PUT /api/"), "{req}");
+    assert!(!req.to_ascii_lowercase().contains("content-type"), "{req}");
+    assert!(req.ends_with("\r\n\r\n"), "{req}");
 }
 
 #[test]

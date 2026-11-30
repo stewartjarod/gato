@@ -368,13 +368,16 @@ pub fn run_live(run: &str, every: u64) -> LiveOutcome {
 }
 
 /// A page move or variable change a sequence step asks the daemon to make (in step order), or
-/// a failed `http` request whose control shows the error face for a moment.
+/// the end of an `http` request (a failed one shows its control's error face for a moment).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Nav {
     To(PageTarget),
     Back,
     Var(crate::vars::VarOp),
-    Failed(crate::controls::ControlId),
+    HttpDone {
+        control: crate::controls::ControlId,
+        failed: bool,
+    },
 }
 
 /// An `http` action step: the request and the control that sent it.
@@ -391,7 +394,8 @@ pub enum Step {
     /// A block's own script; its secrets are looked up when it runs.
     Act(Box<Plan>),
     Wait(Duration),
-    /// An `http` request; a failure or a status outside 2xx comes back as [`Nav::Failed`].
+    /// An `http` request; its end comes back as [`Nav::HttpDone`] (failed: an error or a status
+    /// outside 2xx).
     Http(Box<HttpStep>),
     /// Applied by the daemon (`nav` in [`run_steps`]), never by the worker: page moves and
     /// variable changes.
@@ -431,20 +435,24 @@ pub fn run_steps(steps: Vec<Step>, cap: Duration, secrets: &Secrets, nav: impl F
 }
 
 /// Send an `http` step's request and report a failure: a log line with the host and the status
-/// or reason (never the path, query, headers or body), and [`Nav::Failed`] for the error face.
+/// or reason (never the path, query, headers or body), then [`Nav::HttpDone`] either way.
 fn run_http(step: HttpStep, deadline: Instant, secrets: &Secrets, nav: &impl Fn(Nav)) {
     let host = step.request.host();
-    match step.request.send(secrets, deadline) {
-        Ok(code) if (200..300).contains(&code) => {}
+    let failed = match step.request.send(secrets, deadline) {
+        Ok(code) if (200..300).contains(&code) => false,
         Ok(code) => {
             log::warn!("http action to {host}: status {code}");
-            nav(Nav::Failed(step.control));
+            true
         }
         Err(e) => {
             log::warn!("http action to {host} failed: {e}");
-            nav(Nav::Failed(step.control));
+            true
         }
-    }
+    };
+    nav(Nav::HttpDone {
+        control: step.control,
+        failed,
+    });
 }
 
 fn run_step(cmd: &mut Command, left: Duration) {

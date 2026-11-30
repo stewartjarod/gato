@@ -296,6 +296,234 @@
       },
       "v2": true,
       "expect": "toggle 'else': http 'url' in deck.json must be written out in full (no placeholders)"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "http://93.184.216.34/x"
+      },
+      "v2": true,
+      "expect": "http 'url': plain http is only allowed to hosts on your network"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "http://nas/x"
+      },
+      "v2": true,
+      "expect": "http 'url': plain http is only allowed to hosts on your network"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "http://10.1/x"
+      },
+      "v2": true,
+      "expect": "http 'url': plain http is only allowed to hosts on your network"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "http://ha.local:8123/api"
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "http://[::1]:8080/x"
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "HTTPS://Hooks.Example.org:443/x?a=1#frag"
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://user@x.example.org/"
+      },
+      "v2": true,
+      "expect": "http 'url': user names in URLs are not allowed"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://x.example.org:99999/"
+      },
+      "v2": true,
+      "expect": "http 'url': bad port"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://x.example.org:/"
+      },
+      "v2": true,
+      "expect": "http 'url': bad port"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://x.example.org:0/"
+      },
+      "v2": true,
+      "expect": "http 'url': bad port"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://x example.org/"
+      },
+      "v2": true,
+      "expect": "http 'url': character ' ' is not allowed"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://x.example.org/\ty"
+      },
+      "v2": true,
+      "expect": "http 'url': character '\\t' is not allowed"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://x.example.org/\"q\""
+      },
+      "v2": true,
+      "expect": "http 'url': character '\"' is not allowed"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://x.example.org/é"
+      },
+      "v2": true,
+      "expect": "http 'url': character 'é' is not allowed"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://x.example.org/{{a}}"
+      },
+      "v2": true,
+      "expect": "http 'url': character '{' is not allowed"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://"
+      },
+      "v2": true,
+      "expect": "http 'url': no host"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https:///x"
+      },
+      "v2": true,
+      "expect": "http 'url': no host"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://x_y.example.org/"
+      },
+      "v2": true,
+      "expect": "http 'url': bad host"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://[::1/"
+      },
+      "v2": true,
+      "expect": "http 'url': bad IPv6 host"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://[nope]/"
+      },
+      "v2": true,
+      "expect": "http 'url': bad IPv6 host"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x",
+        "headers": {
+          "Host": "evil.example.org"
+        }
+      },
+      "v2": true,
+      "expect": "http: header 'Host' is set by the request itself"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x",
+        "headers": {
+          "content-length": "5"
+        }
+      },
+      "v2": true,
+      "expect": "http: header 'content-length' is set by the request itself"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x",
+        "headers": {
+          "Transfer-Encoding": "chunked"
+        }
+      },
+      "v2": true,
+      "expect": "http: header 'Transfer-Encoding' is set by the request itself"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x",
+        "headers": {
+          "X-Host": "ok"
+        }
+      },
+      "v2": true,
+      "expect": null
     }
   ]
 }

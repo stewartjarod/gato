@@ -646,8 +646,8 @@ fn read_index(repo: &Path) -> Result<registry::Index, CliError> {
 }
 
 /// What a block can run, from its raw `block.json`: the `program` state's command line, every
-/// `command`, `hotkey` and `gato` action under `on` (through toggles and sequences) and the `act`
-/// script.
+/// `command`, `hotkey`, `gato` and `http` action under `on` (through toggles and sequences; an
+/// `http` action as `http <METHOD> <url as written>`) and the `act` script.
 fn commands(raw: &Value) -> Vec<Value> {
     fn walk(action: &Value, from: &str, out: &mut Vec<Value>) {
         match action["type"].as_str() {
@@ -669,6 +669,11 @@ fn commands(raw: &Value) -> Vec<Value> {
                 if let Some(keys) = action["keys"].as_str() {
                     out.push(json!({"from": from, "run": format!("hotkey {keys}")}));
                 }
+            }
+            Some("http") => {
+                let method = action["method"].as_str().unwrap_or("?");
+                let url = action["url"].as_str().unwrap_or("?");
+                out.push(json!({"from": from, "run": format!("http {method} {url}")}));
             }
             Some("gato") => {
                 let method = action["method"].as_str().unwrap_or("");
@@ -1157,6 +1162,40 @@ mod tests {
                 ("on double (step 1)".into(), "hotkey SUPER+Q".into()),
                 ("on double (step 2)".into(), "gato brightness 50".into()),
                 ("act".into(), "./act.sh".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn commands_list_http_actions_with_the_url_as_written() {
+        let raw = json!({
+            "on": {
+                "press": {"type": "http", "method": "POST", "url": "http://{input.host}:8123/api/x",
+                          "headers": {"Authorization": "secret:ha"}, "body": {"a": 1}},
+                "hold": {"type": "sequence", "steps": [
+                    {"type": "http", "method": "PUT", "url": "https://hooks.example.org/y"}]}
+            }
+        });
+        let runs: Vec<(String, String)> = commands(&raw)
+            .iter()
+            .map(|c| {
+                (
+                    c["from"].as_str().unwrap().into(),
+                    c["run"].as_str().unwrap().into(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            runs,
+            [
+                (
+                    "on press".to_string(),
+                    "http POST http://{input.host}:8123/api/x".to_string()
+                ),
+                (
+                    "on hold (step 1)".into(),
+                    "http PUT https://hooks.example.org/y".into()
+                ),
             ]
         );
     }

@@ -228,6 +228,8 @@ pub enum HttpBody {
 
 /// The keys an `http` action may have.
 const HTTP_KEYS: &[&str] = &["type", "method", "url", "headers", "body"];
+/// Headers an `http` action may not set: they would change where or how the request is framed.
+const HTTP_RESERVED_HEADERS: &[&str] = &["Host", "Content-Length", "Transfer-Encoding"];
 /// Why an `http` action's headers are refused.
 const HTTP_HEADERS: &str = "http 'headers' must be an object of text values";
 
@@ -328,9 +330,23 @@ fn check_http(h: &HttpAction, v2: bool, deck: bool) -> Result<(), String> {
     if !(lower.starts_with("https://") || lower.starts_with("http://")) {
         return Err("http 'url' must start with https:// or http://".into());
     }
+    if deck && paths.is_empty() {
+        // A literal url is checked like the request will be, so the editor catches it too.
+        let url = crate::template::shell_line(&h.url).unwrap_or_else(|_| h.url.clone());
+        crate::scope::parse_url(&url)
+            .map_err(|e| format!("http 'url': {}", crate::sources::http::url_reason(&url, e)))?;
+    }
     for (name, value) in &h.headers {
         if !crate::sources::http::header_name_ok(name) {
             return Err(format!("http: bad header name '{name}'"));
+        }
+        if HTTP_RESERVED_HEADERS
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(name))
+        {
+            return Err(format!(
+                "http: header '{name}' is set by the request itself"
+            ));
         }
         if !crate::sources::http::single_line(value) {
             return Err(format!("http: header '{name}' must be one line"));

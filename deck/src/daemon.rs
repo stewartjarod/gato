@@ -52,6 +52,8 @@ const TICK: Duration = Duration::from_millis(20);
 const FLASH_FOR: Duration = Duration::from_millis(1500);
 /// How long a key shows its error face after its `http` request failed.
 const ERROR_FACE_FOR: Duration = Duration::from_millis(1500);
+/// Longest an `http` request can count as in flight (a sequence is capped at 10 s).
+const HTTP_BUSY_EXPIRY: Duration = Duration::from_secs(15);
 /// deck.json is read this long after the last change, so an editor's write settles first.
 const CONFIG_DEBOUNCE: Duration = Duration::from_millis(200);
 /// Most native state keys a client may set (`state` op).
@@ -230,6 +232,8 @@ pub fn spawn(opts: Options) -> io::Result<Handle> {
         vars: Vars::load(opts.vars),
         var_error: None,
         key_errors: HashMap::new(),
+        http_busy: HashMap::new(),
+        http_busy_logged: HashSet::new(),
         background_over: BTreeSet::new(),
         redraw_due: BTreeSet::new(),
         tx: tx.clone(),
@@ -453,6 +457,11 @@ struct Daemon {
     var_error: Option<String>,
     /// Keys showing their error face (a failed `http` request) until the given time.
     key_errors: HashMap<ControlId, Instant>,
+    /// Controls with an `http` request in flight, until done (or this safety expiry, in case a
+    /// sequence was cut before reaching its step); a press meanwhile sends nothing.
+    http_busy: HashMap<ControlId, Instant>,
+    /// Controls whose dropped press was logged since their request began (one line each).
+    http_busy_logged: HashSet<ControlId>,
     /// Background sources over the cap, logged once each time the list changes.
     background_over: BTreeSet<SourceKey>,
     /// Decks to redraw at the end of this tick (variable changes).
@@ -625,7 +634,13 @@ impl Daemon {
                 Nav::To(target) => self.change_page(&serial, target),
                 Nav::Back => self.go_back(&serial),
                 Nav::Var(op) => self.key_var(&serial, &op),
-                Nav::Failed(id) => self.show_key_error(id),
+                Nav::HttpDone { control, failed } => {
+                    self.http_busy.remove(&control);
+                    self.http_busy_logged.remove(&control);
+                    if failed {
+                        self.show_key_error(control);
+                    }
+                }
             },
             Ev::Source { key, outcome } => {
                 // A stopped source can still deliver one late result: drop it.
@@ -870,6 +885,8 @@ impl Daemon {
             return;
         }
         let before: HashSet<SourceKey> = self.wanted.keys().cloned().collect();
+        // Error faces belong to the controls as they were; a new config starts clean.
+        self.key_errors.clear();
         self.re_resolve();
         self.update_wanted();
         // Sources still wanted keep running; run them now, as a fresh config always did.
@@ -1845,7 +1862,7 @@ impl Daemon {
     /// Flatten an action into worker steps on this thread: templates rendered, toggles decided
     /// against the state at press time, block scripts planned (their secrets are looked up on
     /// the worker).
-    fn plan_steps(&self, action: &Action, cx: &ActCx, out: &mut Vec<Step>) {
+    fn plan_steps(&mut self, action: &Action, cx: &ActCx, out: &mut Vec<Step>) {
         match action {
             Action::Command { .. } | Action::Gato { .. } | Action::Hotkey { .. } => {
                 if let Some(cmd) = self.build_command(action, cx) {
@@ -1897,8 +1914,14 @@ impl Daemon {
     /// (secret inputs render empty; resolve refuses them there anyway), headers left as
     /// templates for the worker to fill with secrets. A block's action is held to the block's
     /// hosts; one written in deck.json (a literal url) is not.
-    fn http_step(&self, h: &HttpAction, cx: &ActCx) -> Option<Step> {
-        let rc = self.controls.resolved.get(&cx.id)?.as_ref().ok()?;
+    fn http_step(&mut self, h: &HttpAction, cx: &ActCx) -> Option<Step> {
+        if !self.claim_http(&cx.id) {
+            return None;
+        }
+        let Some(Ok(rc)) = self.controls.resolved.get(&cx.id) else {
+            self.http_busy.remove(&cx.id);
+            return None;
+        };
         let visible = controls::visible_inputs(&rc.inputs);
         let empty = Value::Object(Default::default());
         let scope = Scope {
@@ -1922,6 +1945,26 @@ impl Daemon {
             },
             control: cx.id.clone(),
         })))
+    }
+
+    /// Mark a control's `http` request as in flight. False (and one log line until it is done)
+    /// while an earlier one still is: at most one request per control at a time.
+    fn claim_http(&mut self, id: &ControlId) -> bool {
+        let now = Instant::now();
+        if self.http_busy.get(id).is_some_and(|until| now < *until) {
+            if self.http_busy_logged.insert(id.clone()) {
+                log::warn!(
+                    "http action of {}:{}:{}: still waiting for the last request; press dropped",
+                    id.1,
+                    id.2,
+                    id.3
+                );
+            }
+            return false;
+        }
+        self.http_busy.insert(id.clone(), now + HTTP_BUSY_EXPIRY);
+        self.http_busy_logged.remove(id);
+        true
     }
 
     /// Show a key's error face for [`ERROR_FACE_FOR`] after its `http` request failed. Only keys

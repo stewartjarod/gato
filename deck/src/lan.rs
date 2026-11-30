@@ -21,6 +21,9 @@ use std::time::Duration;
 
 /// How long one name lookup may take.
 pub const LOOKUP_DEADLINE: Duration = Duration::from_secs(2);
+/// The cloud metadata address (link-local, but never a LAN service a block should reach).
+pub const METADATA_V4: Ipv4Addr = Ipv4Addr::new(169, 254, 169, 254);
+
 /// Most lookups in flight at once. A lookup that misses its deadline keeps its thread until the
 /// system resolver gives up; this bounds how many such threads can pile up.
 pub const MAX_LOOKUPS: usize = 4;
@@ -96,6 +99,11 @@ pub fn check_host_value(value: &str) -> Result<String, String> {
         .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
     {
         return Err(format!("'{value}' is not a host name"));
+    }
+    if host.parse::<Ipv4Addr>() == Ok(METADATA_V4) {
+        return Err(format!(
+            "'{value}' is the cloud metadata address, which is never allowed"
+        ));
     }
     if host == "localhost" || host.parse::<Ipv4Addr>().is_ok_and(private_v4) || local_name(&host) {
         Ok(host)
@@ -208,7 +216,11 @@ impl Resolver {
         if addrs.is_empty() {
             return Err("could not resolve the host".into());
         }
-        if addrs.iter().any(|ip| !private_ip(*ip)) {
+        let metadata = |ip: &IpAddr| match ip {
+            IpAddr::V4(v4) => *v4 == METADATA_V4,
+            IpAddr::V6(v6) => v6.to_ipv4_mapped() == Some(METADATA_V4),
+        };
+        if addrs.iter().any(|ip| !private_ip(*ip) || metadata(ip)) {
             return Err(format!(
                 "{host} resolves to an address outside your network; refused"
             ));
@@ -274,6 +286,7 @@ mod tests {
             ("user@ha.example.local", "user name"), // privacy-ok: a refused host value, not an address
             ("http://ha.local", "bare host"),
             ("ha.local/x", "not a host name"),
+            ("169.254.169.254", "cloud metadata"),
         ] {
             let e = check_host_value(bad).unwrap_err();
             assert!(e.contains(why.split(", ").next().unwrap()), "{bad}: {e}");
@@ -346,6 +359,7 @@ mod tests {
             ("mixed.local", &["192.168.1.20", "203.0.113.5"]),
             ("v6only.local", &["fd00::1"]),
             ("mapped.local", &["::ffff:93.184.216.34"]),
+            ("meta.local", &["169.254.169.254"]),
             ("empty.local", &[]),
         ]);
         assert_eq!(r.pin("ha.local"), Ok(Some("192.168.1.20".parse().unwrap())));
@@ -353,7 +367,7 @@ mod tests {
             r.pin("v6first.local"),
             Ok(Some("10.0.0.9".parse().unwrap()))
         );
-        for bad in ["evil.local", "mixed.local", "mapped.local"] {
+        for bad in ["evil.local", "mixed.local", "mapped.local", "meta.local"] {
             let e = r.pin(bad).unwrap_err();
             assert!(e.contains("outside your network"), "{bad}: {e}");
         }

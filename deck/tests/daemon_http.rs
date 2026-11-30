@@ -22,6 +22,11 @@ fn deck(keys: Value) -> String {
 
 /// Answer every connection with `status`; each request's bytes go to the returned receiver.
 fn answer(status: &'static str) -> (u16, Receiver<String>) {
+    answer_after(status, Duration::ZERO)
+}
+
+/// [`answer`], waiting `delay` before each answer.
+fn answer_after(status: &'static str, delay: Duration) -> (u16, Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (tx, rx) = channel();
@@ -41,6 +46,7 @@ fn answer(status: &'static str) -> (u16, Receiver<String>) {
                     got.extend_from_slice(&buf[..n]);
                 }
                 let _ = tx.send(String::from_utf8_lossy(&got).into_owned());
+                std::thread::sleep(delay);
                 let head =
                     format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 let _ = s.write_all(head.as_bytes());
@@ -194,5 +200,32 @@ fn a_block_http_action_pins_an_input_bound_local_host_and_refuses_rebinding() {
         got.recv_timeout(Duration::from_millis(500)).is_err(),
         "a name resolving to a public address is never contacted"
     );
+    handle.stop();
+}
+
+#[test]
+fn a_press_while_its_request_is_pending_sends_nothing() {
+    let dir = temp_dir("http-busy");
+    let (port, got) = answer_after("204 No Content", Duration::from_millis(1500));
+    let config = deck(json!({
+        "0": {"label": "Slow", "action": {"type": "http", "method": "POST",
+              "url": format!("http://127.0.0.1:{port}/slow")}}
+    }));
+    let (handle, socket, _out, _inputs) = start_daemon(&dir, Kind::Original, Some(&config));
+    let mut c = Client::connect(&socket);
+    c.expect("deck connected", deck_connected);
+    for _ in 0..4 {
+        press(&mut c, 0);
+    }
+    got.recv_timeout(Duration::from_secs(8))
+        .expect("first request");
+    assert!(
+        got.recv_timeout(Duration::from_millis(1800)).is_err(),
+        "presses during the first request are dropped"
+    );
+    // Once it has answered, a press sends again.
+    press(&mut c, 0);
+    got.recv_timeout(Duration::from_secs(8))
+        .expect("next request");
     handle.stop();
 }

@@ -491,6 +491,10 @@ fn input_bound_hosts_are_described_as_a_host_on_your_network() {
         "{text}"
     );
     assert!(!text.contains("{input.host}, "), "{text}");
+    assert!(
+        text.contains("on press: http POST http://{input.host}:8123/api"),
+        "the http action is listed with its url as written: {text}"
+    );
     let (_, out, _) = gato(&tmp, &["add", "acme/lan#lan-hook", "--json"]);
     let c = &json_of(&out)["confirm"];
     assert_eq!(c["hosts"], json!(["{input.host}", "api.example.org"]));

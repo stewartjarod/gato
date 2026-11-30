@@ -164,7 +164,15 @@ fn from_block(
     if !def.controls.contains(&kind) {
         return Err(format!("block {name} is not for {}", kind_word(kind)));
     }
-    let inputs = check_inputs(def, with).map_err(|e| format!("block {name}: {e}"))?;
+    let mut inputs = check_inputs(def, with).map_err(|e| format!("block {name}: {e}"))?;
+    // An input that names a host is trimmed once here, so the url renders the same host.
+    for h in &def.hosts {
+        if let Some(input) = crate::lan::host_placeholder(h) {
+            if let Some(Value::String(s)) = inputs.get_mut(input) {
+                *s = s.trim().to_string();
+            }
+        }
+    }
     let hosts = control_hosts(&def.hosts, &inputs).map_err(|e| format!("block {name}: {e}"))?;
     // A block for several kinds lists inputs for each; keep the ones this control fires.
     let on = def
@@ -380,8 +388,13 @@ mod tests {
             json!({"inputs": {"host": {"type": "string", "required": true}},
                    "hosts": ["{input.host}", "api.example.org"]}),
         );
-        let r = resolve_key(&lan_key(json!("HA.local")), &store).unwrap();
+        let r = resolve_key(&lan_key(json!(" HA.local ")), &store).unwrap();
         assert_eq!(r.hosts, vec!["ha.local", "api.example.org"]);
+        assert_eq!(
+            r.inputs["host"],
+            json!("HA.local"),
+            "trimmed for the url too"
+        );
         let r = resolve_key(&lan_key(json!("192.168.1.5")), &store).unwrap();
         assert_eq!(r.hosts, vec!["192.168.1.5", "api.example.org"]);
         for bad in ["8.8.8.8", "example.com", "ha.local:8123", "secret:ha"] {

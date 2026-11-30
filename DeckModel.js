@@ -620,6 +620,83 @@ function varValueError(v) {
 // shape first, then version 2, then the url, headers and body.
 var HTTP_KEYS = ["type", "method", "url", "headers", "body"]
 var HTTP_HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/
+// Headers an http action may not set (HTTP_RESERVED_HEADERS in deck/src/config.rs), lower case.
+var HTTP_RESERVED_HEADERS = ["host", "content-length", "transfer-encoding"]
+
+// Rust's `{:?}` of one char, for the characters a URL check can name.
+function rustCharDebug(c) {
+  var esc = { "\t": "\\t", "\r": "\\r", "\n": "\\n", "\0": "\\0", "'": "\\'", "\\": "\\\\" }
+  if (esc[c] !== undefined) return "'" + esc[c] + "'"
+  var code = c.codePointAt(0)
+  if (code < 0x20 || code === 0x7f) return "'\\u{" + code.toString(16) + "}'"
+  return "'" + c + "'"
+}
+
+// A private or loopback dotted-quad IPv4 address, strictly written (Ipv4Addr::from_str + private_v4 in deck/src/lan.rs).
+function privateV4(host) {
+  var m = /^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$/.exec(host)
+  if (!m) return false
+  var o = m.slice(1).map(Number)
+  if (o.some(function (x) { return x > 255 })) return false
+  return o[0] === 127 || o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168) ||
+    (o[0] === 169 && o[1] === 254)
+}
+
+function validV6(host) {
+  try { new URL("http://[" + host + "]/"); return true } catch (e) { return false }
+}
+
+// is_lan_host in deck/src/lan.rs: localhost, a private IPv4 literal, IPv6 loopback or a <labels>.local name.
+function lanHost(host) {
+  if (host === "localhost" || privateV4(host)) return true
+  if (host.indexOf(":") >= 0) {
+    try { return new URL("http://[" + host + "]/").hostname === "[::1]" } catch (e) { return false }
+  }
+  if (host.length > 253 || host.slice(-6) !== ".local") return false
+  var stem = host.slice(0, -6)
+  return stem.length > 0 && stem.split(".").every(function (l) {
+    return /^[a-z0-9-]{1,63}$/.test(l) && l[0] !== "-" && l[l.length - 1] !== "-"
+  })
+}
+
+// parse_url in deck/src/scope.rs, as the reason only (the daemon cuts the url off its errors).
+function urlError(url) {
+  var chars = Array.from(url)
+  for (var i = 0; i < chars.length; i++) {
+    var c = chars[i], code = c.codePointAt(0)
+    if (code <= 0x20 || code >= 0x7f || "\\\"<>{}|^`".indexOf(c) >= 0) return "character " + rustCharDebug(c) + " is not allowed"
+  }
+  var at = url.indexOf("://")
+  if (at < 0) return "not a URL"
+  var scheme = url.slice(0, at).toLowerCase()
+  if (scheme !== "https" && scheme !== "http") return "only https URLs are allowed"
+  var rest = url.slice(at + 3)
+  var cut = rest.search(/[\/?#]/)
+  var authority = cut < 0 ? rest : rest.slice(0, cut)
+  if (authority.indexOf("@") >= 0) return "user names in URLs are not allowed"
+  var host, port = null
+  if (authority[0] === "[") {
+    var close = authority.indexOf("]")
+    if (close < 0) return "bad IPv6 host"
+    host = authority.slice(1, close)
+    if (!validV6(host)) return "bad IPv6 host"
+    var after = authority.slice(close + 1)
+    if (after !== "") {
+      if (after[0] !== ":") return "bad port"
+      port = after.slice(1)
+    }
+  } else {
+    var colon = authority.indexOf(":")
+    host = colon < 0 ? authority : authority.slice(0, colon)
+    if (colon >= 0) port = authority.slice(colon + 1)
+  }
+  host = host.toLowerCase()
+  if (!host) return "no host"
+  if (host.indexOf(":") < 0 && !/^[a-z0-9.-]+$/.test(host)) return "bad host"
+  if (port !== null && !(/^\+?[0-9]+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535)) return "bad port"
+  if (scheme === "http" && !lanHost(host)) return "plain http is only allowed to hosts on your network"
+  return null
+}
 function httpActionError(a, v2) {
   var keys = Object.keys(a)
   for (var i = 0; i < keys.length; i++) if (HTTP_KEYS.indexOf(keys[i]) < 0) return "http: unknown key '" + keys[i] + "'"
@@ -641,10 +718,12 @@ function httpActionError(a, v2) {
   if (atoms.some(function (x) { return x.field === true })) return "http 'url' in deck.json must be written out in full (no placeholders)"
   var lower = a.url.trimStart().toLowerCase()
   if (lower.indexOf("https://") !== 0 && lower.indexOf("http://") !== 0) return "http 'url' must start with https:// or http://"
-  var inner
+  var inner = urlError(atoms.map(function (x) { return x.c }).join(""))
+  if (inner) return "http 'url': " + inner
   for (i = 0; i < headers.length; i++) {
     var name = headers[i][0], value = headers[i][1]
     if (!HTTP_HEADER_NAME.test(name)) return "http: bad header name '" + name + "'"
+    if (HTTP_RESERVED_HEADERS.indexOf(name.toLowerCase()) >= 0) return "http: header '" + name + "' is set by the request itself"
     if (/[\r\n\0]/.test(value)) return "http: header '" + name + "' must be one line"
     inner = httpTemplateError("http header '" + name + "'", value)
     if (inner) return inner
