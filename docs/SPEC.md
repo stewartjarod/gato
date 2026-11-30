@@ -480,11 +480,12 @@ v1 inline key draws exactly as before.
   the down failed, or past the action's cap). Only the checked address and the hotkey's key and modifier names reach the
   Lua source. No match is "not running": nothing is sent (never the focused window), the log line names the class only,
   and the key's error face shows for 1.5 s; a rendered class or key spec that fails the check is refused the same way
-  before `hyprctl` runs at all. A dial turn of N ticks looks the window up once and sends N down/up pairs. At most one
-  send per control in flight (shared with `http` and `obs`); in a sequence, a control's window hotkeys share one claim
-  and only the last one reports, failed when any of them failed. A sequence that mixes `http` or `obs` steps with window
-  hotkeys on one control (or has two `http`/`obs` steps) runs only the first of them: the claim is taken when the steps
-  are planned, so the rest are dropped with one log line (documented, not changed). `hyprctl eval` exits 0 even when
+  before `hyprctl` runs at all. A dial turn of N ticks looks the window up once and sends N down/up pairs. One request
+  claim per planned action: the first request step (`http`, `obs` or window hotkey) of a control takes it when the
+  steps are planned, and every later request step of the same action shares it, so a sequence mixing them sends all of
+  them in step order. Only the last one reports (`RequestDone`), failed when any of them failed (the key's error face). A
+  press while the claim is held is dropped with one log line; the claim is released by that report, when a sequence
+  stops at its cap before the reporting step (reported as failed), or after 15 s. `hyprctl eval` exits 0 even when
   Hyprland does not know a key name or the window closed mid-send, so neither shows the error face. `hyprctl` is a
   `PATH` lookup, as for the other hotkeys.
 `command`, `gato`, `hotkey` and `block` have a 10 s deadline; the whole process group is killed on timeout. A dial turn of N

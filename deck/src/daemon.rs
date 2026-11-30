@@ -1856,12 +1856,12 @@ impl Daemon {
             Action::Wait { .. } => log::warn!("wait is only valid inside a sequence"),
             // One request per press, however many dial ticks.
             Action::Http(h) => {
-                if let Some(step) = self.http_step(&h, cx) {
+                if let Some(step) = self.http_step(&h, cx, &mut []) {
                     self.spawn_steps(serial, vec![step], ACTION_TIMEOUT, refresh);
                 }
             }
             Action::Obs(o) => {
-                if let Some(step) = self.obs_step(&o, cx) {
+                if let Some(step) = self.obs_step(&o, cx, &mut []) {
                     self.spawn_steps(serial, vec![step], ACTION_TIMEOUT, refresh);
                 }
             }
@@ -1932,12 +1932,12 @@ impl Daemon {
                 }
             }
             Action::Http(h) => {
-                if let Some(step) = self.http_step(h, cx) {
+                if let Some(step) = self.http_step(h, cx, out) {
                     out.push(step);
                 }
             }
             Action::Obs(o) => {
-                if let Some(step) = self.obs_step(o, cx) {
+                if let Some(step) = self.obs_step(o, cx, out) {
                     out.push(step);
                 }
             }
@@ -1955,13 +1955,13 @@ impl Daemon {
     /// An `http` action as a worker step: the url and body rendered with the control's inputs
     /// (secret inputs render empty; resolve refuses them there anyway), headers left as
     /// templates for the worker to fill with secrets. A block's action is held to the block's
-    /// hosts; one written in deck.json (a literal url) is not.
-    fn http_step(&mut self, h: &HttpAction, cx: &ActCx) -> Option<Step> {
-        if !self.claim_request(&cx.id) {
-            return None;
-        }
+    /// hosts; one written in deck.json (a literal url) is not. The step takes the control's
+    /// request claim or shares the one an earlier step in `planned` holds
+    /// ([`Self::claim_for`]).
+    fn http_step(&mut self, h: &HttpAction, cx: &ActCx, planned: &mut [Step]) -> Option<Step> {
+        let shared = self.claim_for(&cx.id, planned)?;
         let Some(Ok(rc)) = self.controls.resolved.get(&cx.id) else {
-            self.http_busy.remove(&cx.id);
+            self.release_unless_shared(&cx.id, shared);
             return None;
         };
         let visible = controls::visible_inputs(&rc.inputs);
@@ -1974,7 +1974,7 @@ impl Daemon {
             HttpBody::Json(v) => (render_json(v, &scope).to_string(), "application/json"),
             HttpBody::Text(t) => (render_str(t, &scope), "text/plain; charset=utf-8"),
         });
-        Some(Step::Http(Box::new(actions::HttpStep {
+        let step = Step::Http(Box::new(actions::HttpStep {
             request: HttpRequest {
                 method: h.method,
                 url: render_str(&h.url, &scope),
@@ -1986,18 +1986,20 @@ impl Daemon {
                 resolver: self.hub.resolver(),
             },
             control: cx.id.clone(),
-        })))
+            report: true,
+        }));
+        hand_over_report(planned, &cx.id);
+        Some(step)
     }
 
     /// An `obs` action as a worker step: the target from the control's `obs` state (or
     /// 127.0.0.1:4455 without a password when it has none) and the data rendered with the
-    /// control's visible inputs. A refusal is a log line and the key's error face.
-    fn obs_step(&mut self, o: &ObsAction, cx: &ActCx) -> Option<Step> {
-        if !self.claim_request(&cx.id) {
-            return None;
-        }
+    /// control's visible inputs. A refusal is a log line and the key's error face. The claim as
+    /// for [`Self::http_step`].
+    fn obs_step(&mut self, o: &ObsAction, cx: &ActCx, planned: &mut [Step]) -> Option<Step> {
+        let shared = self.claim_for(&cx.id, planned)?;
         let Some(Ok(rc)) = self.controls.resolved.get(&cx.id) else {
-            self.http_busy.remove(&cx.id);
+            self.release_unless_shared(&cx.id, shared);
             return None;
         };
         let target = match rc.state.as_ref().filter(|s| s.behavior == "obs") {
@@ -2011,27 +2013,28 @@ impl Daemon {
             Ok(v) => v,
             Err(e) => {
                 log::warn!("obs action {} not sent: {e}", o.request);
-                self.http_busy.remove(&cx.id);
+                self.release_unless_shared(&cx.id, shared);
                 self.show_key_error(cx.id.clone());
                 return None;
             }
         };
-        Some(Step::Obs(Box::new(actions::ObsStep {
+        let step = Step::Obs(Box::new(actions::ObsStep {
             target,
             request: o.request,
             data,
             pool: self.hub.obs(),
             resolver: self.hub.resolver(),
             control: cx.id.clone(),
-        })))
+            report: true,
+        }));
+        hand_over_report(planned, &cx.id);
+        Some(step)
     }
 
     /// A hotkey sent to a window as a worker step. `keys` renders like any hotkey's; `window`
     /// with the control's visible inputs only (secret inputs render empty), and both are
     /// checked here: a refusal is a log line and the key's error face, and no `hyprctl` runs.
-    /// One send per control is in flight at a time ([`Self::claim_request`]); in a sequence
-    /// (`planned`: its steps so far) the control's earlier window steps share the claim and
-    /// only the last one reports back.
+    /// The claim as for [`Self::http_step`].
     fn window_key_step(
         &mut self,
         keys: &str,
@@ -2076,30 +2079,40 @@ impl Daemon {
             self.show_key_error(cx.id.clone());
             return None;
         }
-        let mut shared = false;
-        for step in planned.iter_mut() {
-            if let Step::WindowKey(w) = step {
-                if w.control == cx.id {
-                    w.report = false;
-                    shared = true;
-                }
-            }
-        }
-        if !shared && !self.claim_request(&cx.id) {
-            return None;
-        }
-        Some(Step::WindowKey(Box::new(actions::WindowKeyStep {
+        self.claim_for(&cx.id, planned)?;
+        let step = Step::WindowKey(Box::new(actions::WindowKeyStep {
             keys,
             class,
             times,
             path: self.hyprctl_path.clone(),
             control: cx.id.clone(),
             report: true,
-        })))
+        }));
+        hand_over_report(planned, &cx.id);
+        Some(step)
     }
 
-    /// Mark a control's `http` or `obs` request as in flight. False (and one log line until it is done)
-    /// while an earlier one still is: at most one request per control at a time.
+    /// The request claim for a new request step (`http`, `obs`, window hotkey) of control `id`:
+    /// one claim per planned action. When an earlier request step of the same action
+    /// (`planned`) holds it, the new step shares it (`Some(true)`); otherwise it takes it
+    /// (`Some(false)`), or `None` while an earlier press's requests are still in flight (the
+    /// press is dropped, see [`Self::claim_request`]).
+    fn claim_for(&mut self, id: &ControlId, planned: &[Step]) -> Option<bool> {
+        let shared = planned.iter().any(|s| s.request_control() == Some(id));
+        (shared || self.claim_request(id)).then_some(shared)
+    }
+
+    /// A request step was not planned after all: give its claim back, unless an earlier step of
+    /// the same action holds it.
+    fn release_unless_shared(&mut self, id: &ControlId, shared: bool) {
+        if !shared {
+            self.http_busy.remove(id);
+        }
+    }
+
+    /// Mark a control's requests (`http`, `obs`, window hotkey) as in flight. False (and one log
+    /// line until they are done) while an earlier action's still are: at most one action's
+    /// requests per control at a time.
     fn claim_request(&mut self, id: &ControlId) -> bool {
         let now = Instant::now();
         if self.http_busy.get(id).is_some_and(|until| now < *until) {
@@ -2404,6 +2417,18 @@ fn is_press(e: &InputEvent) -> bool {
 
 fn is_release(e: &InputEvent) -> bool {
     matches!(e.action, "up" | "release")
+}
+
+/// A new request step of control `id` reports the end of the action's requests: the earlier
+/// ones in `planned` no longer do (their failures still count, see [`actions::run_steps`]).
+fn hand_over_report(planned: &mut [Step], id: &ControlId) {
+    for step in planned {
+        if let Some((control, report)) = step.request_claim() {
+            if control == id {
+                *report = false;
+            }
+        }
+    }
 }
 
 #[cfg(test)]

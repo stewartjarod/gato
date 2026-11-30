@@ -454,10 +454,11 @@ to the focused window as before.
   way, so the key shows no error face. Only a missing window (before sending) or `hyprctl` failing to run is.
 - Some apps ignore keys while they are not focused (some Chromium and Electron pages, games). Discord, Meet and Zoom
   are apps to test, not proven ones: check each app by hand before you rely on it.
-- A control has one request slot, shared by window hotkeys, `http` and `obs`. In a `sequence` the control's window
-  hotkeys share it, but a sequence that mixes `http` or `obs` steps with window hotkeys on one control (or has two
-  `http`/`obs` steps) runs only the first of them; the rest find the slot taken and are dropped with one log line. Put
-  them on different keys. An earlier window step that fails still shows the error face when the sequence ends.
+- A control has one request slot per press, shared by window hotkeys, `http` and `obs`. Every such step of one action
+  (a `sequence` may mix them, say a scene switch, start streaming and a hotkey to the chat app) shares it and runs in
+  step order; only the last one reports, and the key shows its error face when any of them failed. A press while the
+  last press's requests are still in flight is dropped with one log line. A sequence stopped at its 10 s cap frees the
+  slot at once, and the error face shows if a request step was skipped.
 
 ### The http action
 
@@ -482,8 +483,8 @@ to the focused window as before.
   request per press (a dial turn of several ticks still sends one), and at most one in flight per control: a press while
   the last request is still waiting sends nothing (one log line). A status outside 200-299, a timeout or a refused host
   shows the key's error face for 1.5 s and logs one line with the host and the status or reason (never the path, query,
-  headers or body). A config reload clears any error face. Inside a `sequence` it runs in step order, but it takes the control's one
-  request slot: a later `http`, `obs` or window `hotkey` step of the same control is dropped (see "A hotkey sent to a window").
+  headers or body). A config reload clears any error face. Inside a `sequence` it runs in step order and shares the press's request
+  slot with the sequence's other `http`, `obs` and window `hotkey` steps, all of which are sent (see "A hotkey sent to a window").
 - In `deck.json` (a key's `action`, a dial's `cw`, an `on` entry) the `url` must be written out in full, without
   placeholders, and it is checked at load like a request (scheme, host, port, plain `http` only to your network; the
   editor says the same): since you typed it, it may name any `https` host, or a host on your network over plain `http`;
@@ -517,7 +518,7 @@ to the focused window as before.
   own, sends the request and closes it. Either way, 10 s in all.
 - At most one request in flight per control (like `http`). OBS refusing the request (an unknown scene, say), a timeout or
   an unreachable OBS shows the key's error face for 1.5 s and logs one line with the request, the host and OBS's reason,
-  never the password. Inside a `sequence` it runs in step order and takes the control's one request slot, like `http`.
+  never the password. Inside a `sequence` it runs in step order and shares the press's request slot, like `http`.
   Inline actions need `"version": 2`.
 
 ### `GATO_CONTROL`: which control a script runs for
@@ -621,8 +622,7 @@ count): press adds 1, hold sets 0, a dial turn adds or takes away one per tick (
 variable named by `name` (accent and `On` while true, muted and `Off` otherwise; `on_text`/`off_text` change the words).
 Both survive restarts and can be read or set with `gato ctl var`.
 
-Registry note, `meeting-mute`: a `hotkey` with `window` (see "A hotkey sent to a window"), nothing else (no `http` or `obs`
-step to share the key's request slot). Inputs `class` (default `discord`), `keys` (default `CTRL SHIFT, M`) and `label`. Presets, each to check by
+Registry note, `meeting-mute`: a `hotkey` with `window` (see "A hotkey sent to a window"), nothing else. Inputs `class` (default `discord`), `keys` (default `CTRL SHIFT, M`) and `label`. Presets, each to check by
 hand first (`hyprctl clients` shows the class; apps change their shortcuts and classes):
 
 | App | `keys` | `class` |

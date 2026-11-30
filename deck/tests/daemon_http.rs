@@ -229,3 +229,47 @@ fn a_press_while_its_request_is_pending_sends_nothing() {
         .expect("next request");
     handle.stop();
 }
+
+/// One claim per planned action: every http step of a sequence is sent, only the last reports,
+/// and an earlier step that failed still shows the key's error face. The claim is free again
+/// afterwards.
+#[test]
+fn a_sequence_of_two_http_steps_sends_both_and_an_earlier_failure_shows_the_error_face() {
+    let dir = temp_dir("http-seq");
+    let (ok_port, ok_got) = answer("204 No Content");
+    let (bad_port, bad_got) = answer("500 Internal Server Error");
+    let post = |port: u16, path: &str| json!({"type": "http", "method": "POST", "url": format!("http://127.0.0.1:{port}{path}")});
+    let config = deck(json!({
+        "0": {"label": "Both", "action": {"type": "sequence",
+              "steps": [post(ok_port, "/first"), post(ok_port, "/second")]}},
+        "1": {"label": "Half", "action": {"type": "sequence",
+              "steps": [post(bad_port, "/broken"), post(ok_port, "/after")]}}
+    }));
+    let (handle, socket, out, _inputs) = start_daemon(&dir, Kind::Original, Some(&config));
+    let mut c = Client::connect(&socket);
+    c.expect("deck connected", deck_connected);
+    wait_until("keys drawn", || key_png(&out, 1).is_some());
+
+    press(&mut c, 0);
+    let first = ok_got.recv_timeout(Duration::from_secs(8)).expect("first");
+    let second = ok_got.recv_timeout(Duration::from_secs(8)).expect("second");
+    assert!(first.starts_with("POST /first HTTP/1.1\r\n"), "{first}");
+    assert!(second.starts_with("POST /second HTTP/1.1\r\n"), "{second}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!shows_error(&out, 0, "Both"), "both 2xx: normal face");
+    // The claim was released: the key sends again.
+    press(&mut c, 0);
+    ok_got.recv_timeout(Duration::from_secs(8)).expect("again");
+    ok_got
+        .recv_timeout(Duration::from_secs(8))
+        .expect("again, second");
+
+    press(&mut c, 1);
+    bad_got
+        .recv_timeout(Duration::from_secs(8))
+        .expect("broken");
+    let after = ok_got.recv_timeout(Duration::from_secs(8)).expect("after");
+    assert!(after.starts_with("POST /after HTTP/1.1\r\n"), "{after}");
+    wait_until("the error face", || shows_error(&out, 1, "Half"));
+    handle.stop();
+}

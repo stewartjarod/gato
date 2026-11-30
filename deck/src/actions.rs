@@ -466,16 +466,18 @@ pub enum Nav {
     },
 }
 
-/// An `http` action step: the request and the control that sent it.
+/// An `http` action step: the request and the control that sent it. Only the request step
+/// planned last for a control in one action reports its end (`report`).
 #[derive(Debug)]
 pub struct HttpStep {
     pub request: crate::sources::http::HttpRequest,
     pub control: crate::controls::ControlId,
+    pub report: bool,
 }
 
 /// A hotkey sent to a window: the rendered (and checked) key spec and class, how many times
-/// (dial ticks), the `PATH` `hyprctl` is found on, and the control that sent it. Only the step
-/// planned last for a control in one action reports its end (`report`).
+/// (dial ticks), the `PATH` `hyprctl` is found on, and the control that sent it. Only the
+/// request step planned last for a control in one action reports its end (`report`).
 #[derive(Debug)]
 pub struct WindowKeyStep {
     pub keys: String,
@@ -487,7 +489,8 @@ pub struct WindowKeyStep {
 }
 
 /// An `obs` action step: where it goes, the request with its rendered data, and the control
-/// that sent it. The password is looked up on the worker.
+/// that sent it. The password is looked up on the worker. Only the request step planned last
+/// for a control in one action reports its end (`report`).
 pub struct ObsStep {
     pub target: crate::obs::Target,
     pub request: &'static str,
@@ -495,6 +498,7 @@ pub struct ObsStep {
     pub pool: std::sync::Arc<crate::obs::Pool>,
     pub resolver: crate::lan::Resolver,
     pub control: crate::controls::ControlId,
+    pub report: bool,
 }
 
 impl std::fmt::Debug for ObsStep {
@@ -527,32 +531,72 @@ pub enum Step {
     Nav(Nav),
 }
 
+impl Step {
+    /// The control whose request claim a request step (`http`, `obs`, window hotkey) holds.
+    pub fn request_control(&self) -> Option<&crate::controls::ControlId> {
+        match self {
+            Step::Http(h) => Some(&h.control),
+            Step::Obs(o) => Some(&o.control),
+            Step::WindowKey(w) => Some(&w.control),
+            _ => None,
+        }
+    }
+
+    /// A request step (`http`, `obs`, window hotkey): the control whose claim it holds and
+    /// whether it reports the end of the action's requests.
+    pub fn request_claim(&mut self) -> Option<(&crate::controls::ControlId, &mut bool)> {
+        match self {
+            Step::Http(h) => Some((&h.control, &mut h.report)),
+            Step::Obs(o) => Some((&o.control, &mut o.report)),
+            Step::WindowKey(w) => Some((&w.control, &mut w.report)),
+            _ => None,
+        }
+    }
+}
+
+/// A sequence ended before its reporting request step ran (the cap): report that step's control
+/// as failed, which releases its claim at once instead of when it expires.
+fn release_unrun(rest: impl IntoIterator<Item = Step>, nav: &impl Fn(Nav)) {
+    for mut step in rest {
+        if let Some((control, true)) = step.request_claim().map(|(c, r)| (c.clone(), *r)) {
+            nav(Nav::RequestDone {
+                control,
+                failed: true,
+            });
+        }
+    }
+}
+
 /// Run `steps` in order (blocking) within `cap` in all. Each process gets the time left, at
 /// most [`ACTION_TIMEOUT`]; at the cap the running step's process group is killed and the
-/// remaining steps are skipped. Page steps are handed to `nav`.
+/// remaining steps are skipped (a skipped request step that would have reported reports a
+/// failure, releasing the control's claim). Page steps are handed to `nav`.
 pub fn run_steps(steps: Vec<Step>, cap: Duration, secrets: &Secrets, nav: impl Fn(Nav)) {
     let deadline = Instant::now() + cap;
-    // Whether a window step failed so far: only the last one reports, for all of them.
-    let mut window_failed = false;
-    for step in steps {
+    // Whether a request step failed so far: only the last one reports, for all of them.
+    let mut failed = false;
+    let mut steps = steps.into_iter();
+    while let Some(step) = steps.next() {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             log::warn!("action stopped at its {} ms cap", cap.as_millis());
+            release_unrun(std::iter::once(step).chain(steps), &nav);
             return;
         }
         match step {
             Step::Wait(d) => thread::sleep(d.min(left)),
             Step::Nav(n) => nav(n),
             Step::Run(mut cmd) => run_step(&mut cmd, left),
-            Step::Http(step) => run_http(*step, deadline, secrets, &nav),
-            Step::Obs(step) => run_obs(*step, deadline, secrets, &nav),
-            Step::WindowKey(step) => run_window_key(*step, deadline, &mut window_failed, &nav),
+            Step::Http(step) => run_http(*step, deadline, secrets, &mut failed, &nav),
+            Step::Obs(step) => run_obs(*step, deadline, secrets, &mut failed, &nav),
+            Step::WindowKey(step) => run_window_key(*step, deadline, &mut failed, &nav),
             Step::Act(plan) => match plan.command(secrets) {
                 Ok(mut cmd) => {
                     // Secret lookups may have used up the rest of the cap.
                     let left = deadline.saturating_duration_since(Instant::now());
                     if left.is_zero() {
                         log::warn!("action stopped at its {} ms cap", cap.as_millis());
+                        release_unrun(steps, &nav);
                         return;
                     }
                     run_step(&mut cmd, left)
@@ -564,10 +608,18 @@ pub fn run_steps(steps: Vec<Step>, cap: Duration, secrets: &Secrets, nav: impl F
 }
 
 /// Send an `http` step's request and report a failure: a log line with the host and the status
-/// or reason (never the path, query, headers or body), then [`Nav::RequestDone`] either way.
-fn run_http(step: HttpStep, deadline: Instant, secrets: &Secrets, nav: &impl Fn(Nav)) {
+/// or reason (never the path, query, headers or body), then [`Nav::RequestDone`] if the step
+/// reports. `failed` is shared by the action's request steps, so a report also covers an
+/// earlier step that failed.
+fn run_http(
+    step: HttpStep,
+    deadline: Instant,
+    secrets: &Secrets,
+    failed: &mut bool,
+    nav: &impl Fn(Nav),
+) {
     let host = step.request.host();
-    let failed = match step.request.send(secrets, deadline) {
+    let this_failed = match step.request.send(secrets, deadline) {
         Ok(code) if (200..300).contains(&code) => false,
         Ok(code) => {
             log::warn!("http action to {host}: status {code}");
@@ -578,15 +630,25 @@ fn run_http(step: HttpStep, deadline: Instant, secrets: &Secrets, nav: &impl Fn(
             true
         }
     };
-    nav(Nav::RequestDone {
-        control: step.control,
-        failed,
-    });
+    *failed |= this_failed;
+    if step.report {
+        nav(Nav::RequestDone {
+            control: step.control,
+            failed: *failed,
+        });
+    }
 }
 
 /// Send an `obs` step's request and report a failure: a log line with the request, the host
-/// and the reason (never the password), then [`Nav::RequestDone`] either way.
-fn run_obs(step: ObsStep, deadline: Instant, secrets: &Secrets, nav: &impl Fn(Nav)) {
+/// and the reason (never the password), then [`Nav::RequestDone`] if the step reports (`failed`
+/// as for [`run_http`]).
+fn run_obs(
+    step: ObsStep,
+    deadline: Instant,
+    secrets: &Secrets,
+    failed: &mut bool,
+    nav: &impl Fn(Nav),
+) {
     let result = step.target.password(secrets).and_then(|password| {
         crate::obs::send_action(
             &step.pool,
@@ -605,15 +667,18 @@ fn run_obs(step: ObsStep, deadline: Instant, secrets: &Secrets, nav: &impl Fn(Na
             step.target.label()
         );
     }
-    nav(Nav::RequestDone {
-        control: step.control,
-        failed: result.is_err(),
-    });
+    *failed |= result.is_err();
+    if step.report {
+        nav(Nav::RequestDone {
+            control: step.control,
+            failed: *failed,
+        });
+    }
 }
 
 /// Send a hotkey to a window and report a failure: a log line with the class and the reason
-/// (never the window's title), then [`Nav::RequestDone`] if the step reports. `failed` is shared
-/// by the action's window steps, so a report also covers an earlier step that failed.
+/// (never the window's title), then [`Nav::RequestDone`] if the step reports (`failed` as for
+/// [`run_http`]).
 fn run_window_key(step: WindowKeyStep, deadline: Instant, failed: &mut bool, nav: &impl Fn(Nav)) {
     if let Err(e) = send_to_window(&step, deadline) {
         log::warn!("hotkey to window '{}' not sent: {e}", step.class);
@@ -1095,6 +1160,33 @@ mod tests {
         ));
         // The second step was still sent (key down and key up).
         assert_eq!(calls(&dir).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A sequence cut short at its cap before the step that reports still releases the claim
+    /// (a failed `RequestDone`), so the key does not stay busy until the claim expires.
+    #[test]
+    fn a_sequence_cut_short_before_its_reporting_step_releases_the_claim() {
+        let dir = crate::testutil::unit_tmp("winkey3");
+        let path = stub_hyprctl(&dir, "[]");
+        let got = std::sync::Mutex::new(Vec::new());
+        run_steps(
+            vec![
+                Step::Wait(Duration::from_millis(300)),
+                window_step(path, "F5", "discord", 1),
+            ],
+            Duration::from_millis(100),
+            &Secrets::on_path(""),
+            |n| got.lock().unwrap().push(n),
+        );
+        assert_eq!(
+            got.into_inner().unwrap(),
+            vec![Nav::RequestDone {
+                control: ("S".into(), 0, "key", 3),
+                failed: true
+            }]
+        );
+        assert!(calls(&dir).is_empty(), "the cut step never ran");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

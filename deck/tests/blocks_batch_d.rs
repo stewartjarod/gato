@@ -440,8 +440,7 @@ fn actions_go_where_the_blocks_say() {
         .unwrap()
         .contains("A public webhook needs its own block with the host written out"));
 
-    // meeting-mute sends one hotkey to a window class and nothing else: no http or obs step to
-    // share the control's one request slot with (ruling F8).
+    // meeting-mute sends one hotkey to a window class and nothing else.
     let mm = raw("meeting-mute");
     assert_eq!(
         press("meeting-mute"),

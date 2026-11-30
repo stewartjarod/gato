@@ -84,3 +84,54 @@ fn a_press_sends_the_request_on_the_shared_connection_and_a_refusal_shows_the_er
     assert_eq!(fake.accepts().len(), 1, "one connection for both keys");
     handle.stop();
 }
+
+/// One claim per planned action: a "go live" sequence sends every obs request in order.
+#[test]
+fn a_sequence_of_two_obs_requests_sends_both() {
+    let dir = temp_dir("obs-seq");
+    let fake = Fake::start(Mode::Normal, None);
+    let blocks = dir.join("blocks");
+    let block = blocks.join("go-live");
+    std::fs::create_dir_all(&block).unwrap();
+    std::fs::write(
+        block.join("block.json"),
+        json!({
+            "schema": 1, "name": "go-live", "description": "d", "controls": ["key"],
+            "inputs": {"port": {"type": "string", "required": true}},
+            "state": {"use": "obs", "host": "127.0.0.1", "port": "{input.port}"},
+            "render": {"title": "{state.scene}"},
+            "on": {"press": {"type": "sequence", "steps": [
+                {"type": "obs", "request": "SetCurrentProgramScene", "data": {"sceneName": "Live"}},
+                {"type": "obs", "request": "StartStream"}
+            ]}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let config = deck(json!({"0": {"use": "go-live", "with": {"port": fake.port.to_string()}}}));
+    let (handle, socket, out, _inputs) =
+        start_daemon_with_blocks(&dir, Kind::Original, Some(&config), &blocks);
+    let mut c = Client::connect(&socket);
+    c.expect("deck connected", deck_connected);
+    wait_until("the initial reads", || {
+        fake.requests()
+            .iter()
+            .any(|(k, _)| k == "GetStudioModeEnabled")
+    });
+    wait_until("keys drawn", || key_png(&out, 0).is_some());
+    press(&mut c, 0);
+    wait_until("both requests", || {
+        let reqs = fake.requests();
+        let scene = reqs
+            .iter()
+            .position(|(k, d)| k == "SetCurrentProgramScene" && *d == json!({"sceneName": "Live"}));
+        let stream = reqs.iter().position(|(k, _)| k == "StartStream");
+        matches!((scene, stream), (Some(a), Some(b)) if a < b)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !shows_error(&out, 0, "go-live"),
+        "both accepted: normal face"
+    );
+    handle.stop();
+}

@@ -168,7 +168,7 @@ Limits, enforced as errors and never as truncation (except the one row that says
 | poll output / stream line | 64 KiB / 16 KiB |
 | poll deadline | min(`every`, 20) s |
 | `command`, `gato`, `hotkey`, `block` action; a whole `sequence` | 10 s |
-| `hotkey` with `window` | window lookup `hyprctl -j clients` 2 s and 1 MiB; each `hyprctl eval` 2 s; keys held 50 ms; at most one in flight per control, a slot shared with `http` and `obs` (a sequence mixing them on one control runs only the first; window hotkeys in one sequence share it) |
+| `hotkey` with `window` | window lookup `hyprctl -j clients` 2 s and 1 MiB; each `hyprctl eval` 2 s; keys held 50 ms; at most one press in flight per control, a slot shared with `http` and `obs`: all request steps of one sequence share it and are sent in order, the last reports for all |
 | `file` source | 64 KiB, regular file, no symlink at the end |
 | `http` source | `https` (or `http` to a LAN host), host in `hosts`, 5 s, 256 KiB, no redirects, at least 10 s between polls, and right after a press on that key |
 | `http` action | `POST`/`PUT`, same host rules (a `deck.json` action: literal url, any `https` host or a LAN host), 5 s, body 64 KiB, response read up to 64 KiB and discarded (status only), no redirects, one request per press, at most one in flight per control; no `Host`/`Content-Length`/`Transfer-Encoding` headers; a failure shows the error face for 1.5 s |
