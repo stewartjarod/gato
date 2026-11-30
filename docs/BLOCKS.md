@@ -436,17 +436,25 @@ while another app keeps the focus (mute in Discord, Meet or Zoom from any worksp
 to the focused window as before.
 
 - `window` is a window class as `hyprctl clients` shows it: letters, digits, `.`, `_` and `-`, not starting with `.` or
-  `-`, no `..`, at most 128 characters. It may use `{input.*}` values only (`"window": "{input.app}"`), and the rendered
-  class is checked the same way. Needs version 2 in `deck.json`.
+  `-`, no `..`, at most 128 characters. In a block it may use `{input.*}` values only (`"window": "{input.app}"`), and
+  the rendered class is checked the same way. In `deck.json` it must be written out (`hotkey 'window' in deck.json must
+  be written out`) and needs version 2. A `hotkey` has only `type`, `keys` and `window`; any other key is refused
+  (`hotkey: unknown key '…'`), in `deck.json` and in blocks alike.
 - Right before sending, the daemon reads `hyprctl -j clients` (2 s, 1 MiB) and picks the window whose class matches
   exactly, ignoring case; with several, the one focused most recently. No such window means the app is not running:
   nothing is sent (never to the focused window instead), the log says `hotkey to window '<class>' not sent: not
   running`, and the key shows its error face for 1.5 s.
-- The keys go down, stay down 50 ms and come back up (`hl.dsp.send_key_state` with that window's address), like
-  Omarchy's own bindings do, so a modifier never sticks. A dial turn of N ticks looks the window up once and sends the
+- The keys go down, stay down 50 ms and come back up (`hl.dsp.send_key_state` with that window's address), which keeps
+  modifiers from sticking, as Omarchy's bindings do. A dial turn of N ticks looks the window up once and sends the
   keys N times. At most one send per control is in flight; a press meanwhile is dropped.
-- Some apps ignore keys while they are not focused (some Chromium and Electron pages, games). Check each app by hand
-  before you rely on it. Apps with their own global shortcuts (Discord, OBS) are the ones this is meant for.
+- A key name Hyprland doesn't know, or a window that closes mid-send, is not reported: `hyprctl eval` exits 0 either
+  way, so the key shows no error face. Only a missing window (before sending) or `hyprctl` failing to run is.
+- Some apps ignore keys while they are not focused (some Chromium and Electron pages, games). Discord, Meet and Zoom
+  are apps to test, not proven ones: check each app by hand before you rely on it.
+- A control has one request slot, shared by window hotkeys, `http` and `obs`. In a `sequence` the control's window
+  hotkeys share it, but a sequence that mixes `http` or `obs` steps with window hotkeys on one control (or has two
+  `http`/`obs` steps) runs only the first of them; the rest find the slot taken and are dropped with one log line. Put
+  them on different keys. An earlier window step that fails still shows the error face when the sequence ends.
 
 ### The http action
 
@@ -471,7 +479,8 @@ to the focused window as before.
   request per press (a dial turn of several ticks still sends one), and at most one in flight per control: a press while
   the last request is still waiting sends nothing (one log line). A status outside 200-299, a timeout or a refused host
   shows the key's error face for 1.5 s and logs one line with the host and the status or reason (never the path, query,
-  headers or body). A config reload clears any error face. Inside a `sequence` it runs in step order like any step.
+  headers or body). A config reload clears any error face. Inside a `sequence` it runs in step order, but it takes the control's one
+  request slot: a later `http`, `obs` or window `hotkey` step of the same control is dropped (see "A hotkey sent to a window").
 - In `deck.json` (a key's `action`, a dial's `cw`, an `on` entry) the `url` must be written out in full, without
   placeholders, and it is checked at load like a request (scheme, host, port, plain `http` only to your network; the
   editor says the same): since you typed it, it may name any `https` host, or a host on your network over plain `http`;
@@ -505,7 +514,8 @@ to the focused window as before.
   own, sends the request and closes it. Either way, 10 s in all.
 - At most one request in flight per control (like `http`). OBS refusing the request (an unknown scene, say), a timeout or
   an unreachable OBS shows the key's error face for 1.5 s and logs one line with the request, the host and OBS's reason,
-  never the password. Inside a `sequence` it runs in step order like any step. Inline actions need `"version": 2`.
+  never the password. Inside a `sequence` it runs in step order and takes the control's one request slot, like `http`.
+  Inline actions need `"version": 2`.
 
 ### `GATO_CONTROL`: which control a script runs for
 
@@ -573,10 +583,54 @@ text), and `--yes` is passed only after they agree. Registry blocks in this repo
 above apply to anything an agent passes in: values from outside never go in option positions or to an interpreter, and
 `gato ctl press` runs the real action.
 
-Registry note, `timer`: one clock per `id` input (state lives in `$XDG_RUNTIME_DIR/gato-timer-<id>`), so give each timer key
-its own `id`. It notifies once (`notify-send`) when it reaches zero while the key is on screen, because sources run only for
-visible controls; otherwise it shows `Done` (urgent) when you come back, and a timer more than about 10 seconds overdue never
-notifies. Without a runtime directory the key shows `No dir`. `sound` keeps its pid file in the same directory.
+Registry note, `timer`: one clock per key. Its source is `per_control` and `background`, so with the `id` input left empty
+the state lives in `$XDG_RUNTIME_DIR/gato-timer-$GATO_CONTROL`; keys given the same `id` share
+`$XDG_RUNTIME_DIR/gato-timer-<id>` instead (a manual `id` wins, and survives layout edits that rename `GATO_CONTROL`).
+It keeps running while the key is on any page of a connected deck and notifies once (`notify-send`) when it reaches
+zero; past the cap of 8 background sources it runs only while shown, and then shows `Done` (urgent) when you come
+back. A timer more than about 10 seconds overdue never notifies. Two keys on one `id` run two streams; a claim file
+made with noclobber (`gato-timer-<id>.end-<end>`, removed right after) lets only one of them flip to done and notify.
+Without a runtime directory the key shows `No dir`. `sound` keeps its pid file in the same directory.
+
+Registry notes, OBS (`obs-scene`, `obs-record`, `obs-stream`, `obs-mute`): every one takes `host` (default `127.0.0.1`),
+`port` (default `4455`) and `password` (empty, or `secret:<name>`; see "obs"). Each has three faces: on (accent for the
+program scene, urgent while recording, live or muted), off (background) and no OBS (muted, with a "No OBS" caption).
+`obs-scene` takes `scene` and switches to it on press (caption `Live`, or `Preview` for the studio-mode preview);
+`obs-record` and `obs-stream` toggle; `obs-mute` takes `input` (an audio input's name), follows its mute through the
+`obs` state's `input` param and sends `ToggleInputMute`. Keys with the same host, port and password share one connection.
+
+Registry note, `home-assistant`: `host` (a host on your network, see "Hosts on your network"), `port` (8123), `token` (a
+`secret:<name>` holding a long-lived access token; it goes only in the `Authorization: Bearer` header of the state
+request and the press), `entity` (`light.desk`) and an optional `label` (else the entity's friendly name). Its state is
+an `http` source, `GET /api/states/<entity>` every 30 s, and it reads again right after a press, so a toggle shows within
+about a second (a change made elsewhere shows within 30 s). A press is `POST /api/services/homeassistant/toggle` with
+`{"entity_id": "<entity>"}`, which toggles lights, switches, fans and anything else Home Assistant can toggle. Accent
+while `on` (or `open`, `playing`), urgent when `unavailable`.
+
+Registry note, `webhook`: `POST http://<host>:<port>/<path>` with the body `{"source":"gato","event":"press"}` to a host on
+your network (n8n, Home Assistant, Node-RED). `secret` is optional: a `secret:<name>` whose value is sent as the whole
+`Authorization` header value (store `Bearer …` if the service wants that); empty sends no such header (curl drops a header
+with no value). The error face shows on a status outside 2xx. An input can only pick a host on your
+network, so a public webhook needs its own block with the host written out in `hosts` and the URL.
+
+Registry notes, variables: `counter` keeps `counter.<name>` (default name `count`; counters with the same name share one
+count): press adds 1, hold sets 0, a dial turn adds or takes away one per tick (a dial press adds 1). `toggle-var` flips the
+variable named by `name` (accent and `On` while true, muted and `Off` otherwise; `on_text`/`off_text` change the words).
+Both survive restarts and can be read or set with `gato ctl var`.
+
+Registry note, `meeting-mute`: a `hotkey` with `window` (see "A hotkey sent to a window"), nothing else (no `http` or `obs`
+step to share the key's request slot). Inputs `class` (default `discord`), `keys` (default `CTRL SHIFT, M`) and `label`. Presets, each to check by
+hand first (`hyprctl clients` shows the class; apps change their shortcuts and classes):
+
+| App | `keys` | `class` |
+|---|---|---|
+| Discord | `CTRL SHIFT, M` | `discord` (check by hand) |
+| Google Meet | `CTRL, D` | your browser's class; the keys go to its window focused most recently, which must be the Meet tab (check by hand) |
+| Zoom | `ALT, A` | Zoom's main window class (check by hand) |
+| Microsoft Teams | `CTRL SHIFT, M` | the Teams app's or your browser's class (check by hand) |
+
+Registry note, `world-clock`: a `clock` with `tz` (an IANA name, required), an optional `label` (else the zone's last part,
+`Buenos_Aires`) and `format`.
 
 Registry note, scripts: the `registry/` scripts are POSIX sh plus coreutils and util-linux (`timeout`, `readlink -e`,
 `cksum`, fractional `sleep`), and `requires` lists only programs outside that base set (`notify-send`, `xdg-open`,

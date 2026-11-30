@@ -34,7 +34,7 @@ Minimum Omarchy: **4.0.4** (`OMARCHY_MIN_VERSION`).
 | Prompter | `wl-mirror`, `slurp`, `jq`, `psmisc`. For the Prompter display: `displaylink` and `evdi` (DisplayLink driver) | Mirror, region and teleprompter use `wl-mirror` and `slurp`. |
 | Stream Deck | `hidapi`, `libudev` (both ship with Omarchy), a Stream Deck USB device, `polkit` (`pkexec`) for the udev rule | The daemon `gato-deck` is installed by `setup.sh`. |
 | Stream Deck rendering | `fontconfig` (`fc-match`) and a Nerd Font | Without a Nerd Font, glyph icons and text are not drawn. |
-| Stream Deck blocks | `pipewire` (`pw-dump`, `pw-play`) and `wireplumber` (`wpctl`) for the volume, mute, `audio-output` and `sound` blocks, `libnotify` (`notify-send`) for `timer`, `xdg-utils` (`xdg-open`) for `open-url`, `libsecret` (`secret-tool`) for `gato secret` and `secret:` inputs, `git` for `gato add`, `gh` (GitHub CLI, signed in) for the `github-ci` block, `playerctl` for `media-control`, `curl` for `http` sources | Each is needed only by the feature it names. |
+| Stream Deck blocks | `pipewire` (`pw-dump`, `pw-play`) and `wireplumber` (`wpctl`) for the volume, mute, `audio-output` and `sound` blocks, `libnotify` (`notify-send`) for `timer`, `xdg-utils` (`xdg-open`) for `open-url`, `libsecret` (`secret-tool`) for `gato secret` and `secret:` inputs, `git` for `gato add`, `gh` (GitHub CLI, signed in) for the `github-ci` block, `playerctl` for `media-control`, `curl` for `http` sources and actions (`home-assistant`, `webhook`) | Each is needed only by the feature it names. |
 | Stream Deck OBS keys | OBS Studio 28 or later, which has obs-websocket built in: turn it on in Tools → WebSocket Server Settings (port 4455). Keep its password in the keyring with `gato secret` | Only for blocks with an `obs` state or action. OBS may run on this machine or another one on your network |
 | Building the daemon (only if no release matches) | `cargo` and `rustc` (Arch `rust` package), `hidapi` | `setup.sh` skips a `cargo` that does not run. |
 
@@ -213,11 +213,16 @@ A key is either hand-written (`icon`, `label`, `color`, `action`, `stateFrom`, `
 | `hotkey` to a window | `{"type":"hotkey","keys":"CTRL SHIFT, M","window":"discord"}` |
 
 A `hotkey` with `window` (v2) sends the keys to a window of that class while another app keeps the focus, for example
-mute in Discord from any workspace. If no window of that class is open, nothing is sent (never to the focused window
-instead) and the key shows its error face. Some apps ignore keys while they are not focused, so check each app by hand
-before you rely on it. See [docs/BLOCKS.md](docs/BLOCKS.md#a-hotkey-sent-to-a-window).
+mute in a voice app from any workspace (the `meeting-mute` block). The keys go to the window of that class focused most
+recently, down and up again like Omarchy's own bindings, which keeps modifiers from sticking. If no window of that
+class is open, nothing is sent (never to the focused window instead) and the key shows its error face. Some apps
+ignore keys while they are not focused, and Discord, Meet and Zoom are apps to test, not proven ones: check each app
+by hand before you rely on it. A key name Hyprland doesn't know, or a window that closes mid-send, is not reported
+(`hyprctl eval` still exits 0). In `deck.json` the class is written out; see
+[docs/BLOCKS.md](docs/BLOCKS.md#a-hotkey-sent-to-a-window).
 
-`toggle`, `sequence`, `back` and `block` are v2 actions; see [docs/BLOCKS.md](docs/BLOCKS.md#actions-beyond-command).
+`toggle`, `sequence`, `back`, `block`, `http`, `obs` and the variable actions `set`, `toggle` with `var` and `add` are v2
+actions; see [docs/BLOCKS.md](docs/BLOCKS.md#actions-beyond-command).
 
 ### Live sources
 
@@ -279,8 +284,14 @@ app or start it; `deck.json` is the trust boundary, so it runs the program you c
 `open-url`, `media-control` (play/pause, next, previous or stop, for the active player or one you name with `player`; also
 a dial), `audio-output` (shows the output and cycles to the next one), `sound` (plays a file, detached, until it ends; hold
 stops it), `screenshot` (Omarchy screenshot), `system-stats` (CPU, RAM or temperature with a bar), `timer` (press starts
-or pauses, hold resets; 25 minutes by default, one clock per `id`; it notifies once when it reaches zero while the key is
-on screen, otherwise it shows Done when you come back), `weather` (temperature and condition from Open-Meteo, no key), and
+or pauses, hold resets; 25 minutes by default, one clock per key unless keys share an `id`; it keeps running from any
+page of the deck and notifies once when it reaches zero), `weather` (temperature and condition from Open-Meteo, no key),
+`world-clock` (the time in another zone), `counter` (counts presses, hold resets; a dial counts up and down) and
+`toggle-var` (an on/off switch), both kept in daemon variables that survive restarts, the OBS keys `obs-scene` (lit
+while it is the program scene, press switches), `obs-record` and `obs-stream` (red while recording or live, press
+toggles) and `obs-mute` (an OBS audio input's mute), `home-assistant` (an entity's state on your network, press toggles
+it), `webhook` (a POST to a service on your network), `meeting-mute` (sends an app's mute shortcut to its window without
+focusing it; Discord by default, check each app by hand), and
 the Gato-native `lights` (on/off, brighter, warmer and more, press toggles), `lights-dial` (brightness dial),
 `camera-switch` (the Facecam off switch; switching asks for your password) and `prompter` (teleprompter play, faster,
 slower, stop and more). The scripts in these blocks are POSIX sh plus coreutils/util-linux.
@@ -403,7 +414,7 @@ Everything below is what the code does today. Gato has no telemetry and no backg
 | Key Light discovery | An active mDNS query for `_elg._tcp` through `avahi-browse -rtp`, on your LAN, plus a direct HTTP request (port `9123`, private addresses only) to the last known address of each light the query did not find | Every poll tick: each 5 s with the app or drawer open, otherwise each 15 s (`avahi-browse` runs each time), and on start |
 | Key Light Wi-Fi setup | The light's own setup access point, `192.168.62.1:9123`, opened by the setup flow | Only when you press Set up for a factory-reset light |
 | Deck `http` sources | `curl` to the hosts a block lists under `hosts` in its `block.json` (hand-written keys in `deck.json` cannot use `http` sources), **https only**, except that plain http is allowed to a host on your network (below). No redirects, 5 s and 256 KiB per request. The host list is checked before every request. Secrets go over stdin, never on a command line | Only for a key that uses an `http` source, on its `every` interval |
-| LAN hosts you choose | A block may let you pick its host (`"hosts": ["{input.host}"]`, shown by `gato info` and `gato add` as "a host you choose on your network"). Your value must be `localhost`, a private IPv4 address (`10.x`, `172.16-31.x`, `192.168.x`, `169.254.x` except the cloud metadata address `169.254.169.254`, `127.x`) or a `.local` name, never a public host, a CGNAT `100.64.x` address, a port or an IPv6 literal (a URL you type in `deck.json` may use `[::1]`). A `.local` name is looked up by the daemon once per request (2 s, at most 4 lookups at once); if any address it returns is outside your network the request is refused and nothing is contacted, otherwise curl is pinned to that address (no DNS rebinding). Plain http goes only to such hosts, never through a proxy | Only when a key using such a block polls or is pressed |
+| LAN hosts you choose | A block may let you pick its host (`"hosts": ["{input.host}"]`, as the `home-assistant` and `webhook` blocks do, shown by `gato info` and `gato add` as "a host you choose on your network"). Your value must be `localhost`, a private IPv4 address (`10.x`, `172.16-31.x`, `192.168.x`, `169.254.x` except the cloud metadata address `169.254.169.254`, `127.x`) or a `.local` name, never a public host, a CGNAT `100.64.x` address, a port or an IPv6 literal (a URL you type in `deck.json` may use `[::1]`). A `.local` name is looked up by the daemon once per request (2 s, at most 4 lookups at once); if any address it returns is outside your network the request is refused and nothing is contacted, otherwise curl is pinned to that address (no DNS rebinding). Plain http goes only to such hosts, never through a proxy | Only when a key using such a block polls or is pressed |
 | Deck `http` action | One `POST` or `PUT` per press (at most one in flight per key), through `curl`, to a host in the block's `hosts` (literal, or one you chose on your network as above); an action you write in `deck.json` must spell out its URL (checked when the file loads) and may name any `https` host, or a host on your network over plain http. The URL, headers, body and secret headers go over stdin, never on a command line; secrets only in headers. 5 s, no redirects, body up to 64 KiB, the reply read up to 64 KiB and thrown away (only the status is kept). A failure logs the host and status, never the path, query, headers or body | Only when you press a key (or a sequence step runs) with an `http` action |
 | Deck OBS (`obs` state and action) | A websocket (obs-websocket v5, plain `ws://`) to OBS on this machine (`127.0.0.1:4455` by default) or a host on your network you set in a block input: `localhost`, a private IPv4 address or a `.local` name, which is looked up on every connect and refused, never contacted, if any address it returns is outside your network. Never a public host. The password comes only from your keyring (a `secret:` input), is used only to answer OBS's challenge (sent as a hash, never as is) and never reaches a command line, an environment or a log. One connection per OBS, open only while a key using it is shown; it reconnects after 1 s, doubling to 5 minutes (a key press retries at once, at most every 5 s). A key may follow one input's mute (OBS's input events). Messages up to 1 MiB, 5 s to connect, 10 s for the handshake and per request, at most 64 requests waiting; a server that floods or never finishes the handshake is dropped. Actions send only switch scene, start/stop/toggle stream or recording, toggle an input's mute and studio mode on/off | While a key with an `obs` state is shown (or `background`), and when you press a key with an `obs` action |
 | Cover art | An `https` image URL named by the media player (MPRIS) that a Now Playing key shows. https only; plain http, `localhost`, `*.local`, dotless names and literal loopback, private or link-local IPs are refused. The host name is judged as text; Gato does not resolve it first. Same 5 s limit, no redirects, images over 2 MiB are dropped. Cached in `~/.cache/gato/art` (200 files) | When a track with art plays, only while a key uses an `mpris` source |

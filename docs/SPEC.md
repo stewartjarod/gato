@@ -461,7 +461,10 @@ v1 inline key draws exactly as before.
   websocket (ws://) at <host>, port <port>" with the hosts.
 - `hotkey` with `window`: `{ "type": "hotkey", "keys": "CTRL SHIFT, M", "window": "<class>" }` sends the keys to a window
   of that class without focusing it. v2 only (`hotkey 'window' needs version 2`); a non-text value is `hotkey 'window'
-  must be text`. `window` is a template of `{input.*}` only; written out, and again once rendered, it must be
+  must be text`. A `hotkey` object has only `type`, `keys` and `window`; any other key is `hotkey: unknown key '<k>'`
+  (deck.json and block.json, v1 and v2, checked before the rest). In deck.json `window` must be written out (any
+  placeholder is `hotkey 'window' in deck.json must be written out`); in block.json it is a template of `{input.*}`
+  only (`hotkey 'window' may only use {input.…} values`). Written out, and again once rendered, it must be
   `[A-Za-z0-9._-]`, at most 128 characters, not starting with `.` or `-`, without `..` (the launch block's class rule;
   the editor uses the same messages). On the action worker: `hyprctl -j clients` (2 s, 1 MiB, through the bounded
   runner) is parsed as a JSON array, windows with `"mapped": false` or an address other than `0x` plus 1-16 hex digits
@@ -472,8 +475,12 @@ v1 inline key draws exactly as before.
   Lua source. No match is "not running": nothing is sent (never the focused window), the log line names the class only,
   and the key's error face shows for 1.5 s; a rendered class or key spec that fails the check is refused the same way
   before `hyprctl` runs at all. A dial turn of N ticks looks the window up once and sends N down/up pairs. At most one
-  send per control in flight (shared with `http` and `obs`); in a sequence, a control's window hotkeys share one claim.
-  `hyprctl` is a `PATH` lookup, as for the other hotkeys.
+  send per control in flight (shared with `http` and `obs`); in a sequence, a control's window hotkeys share one claim
+  and only the last one reports, failed when any of them failed. A sequence that mixes `http` or `obs` steps with window
+  hotkeys on one control (or has two `http`/`obs` steps) runs only the first of them: the claim is taken when the steps
+  are planned, so the rest are dropped with one log line (documented, not changed). `hyprctl eval` exits 0 even when
+  Hyprland does not know a key name or the window closed mid-send, so neither shows the error face. `hyprctl` is a
+  `PATH` lookup, as for the other hotkeys.
 `command`, `gato`, `hotkey` and `block` have a 10 s deadline; the whole process group is killed on timeout. A dial turn of N
 ticks (at most 20) repeats `command`, `gato` and `hotkey` N times; a `block` action gets the ticks as an argument instead
 and a `sequence` runs once. In a v2 document `{input.*}` and `{state.*}` are available in `command.run` (which then runs without a shell, see
