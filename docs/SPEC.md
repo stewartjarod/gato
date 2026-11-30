@@ -280,6 +280,7 @@ against their spec, and an input a block does not declare is rejected.
 | `http` | `url` (template), `path` (dot path into the JSON), `every` (default 60, at least 10), `headers` (name to template) | the JSON object at `path` (anything else: `{"value": …}`) |
 | `clock` | `format` (default `%H:%M`), `date` (default `%a %d %b`); a strftime subset: `%H %M %S %I %p %a %b %d %Y %%`; `tz` (template; an IANA zone from `/usr/share/zoneinfo`, default local time) | `time`, `date` |
 | `gato` | `key`, a native state key pushed by the shell | `{"value": <pushed value>}` (the daemon reads its pushed states; there is no process) |
+| `obs` | `host` (template of `{input.*}`; default `127.0.0.1`; must be a LAN host, see HTTP scope), `port` (default 4455), `password` (exactly `{input.<name>}`, an input that is empty or `secret:<name>`) | `connected`, `scene`, `streaming`, `recording`, `studio`, `preview` (see OBS) |
 | `var` | `name` (template of `{input.*}` only; a secret or empty input is refused; must render to `[a-z0-9_.-]{1,64}`, else the control is an error) | `{"value": <variable>}` (`null` when unset; held by the daemon, no process) |
 
 Any `state` may also say **`background: true`**: the source keeps running, and its state current, while the block is on any
@@ -312,15 +313,31 @@ Rules a block author must know:
   A stream no longer wanted stops after 5 s; a poll no longer wanted keeps its schedule and last result for 10 minutes, so
   flipping back within `every` does not run it again. `pipewire`, `mpris` and `file` share one subscription each (one
   `pw-dump --monitor`, one `busctl --user monitor`, one inotify watcher) that exists only while some source uses it. The
-  Hyprland event reader always runs (auto page switching needs it).
+  Hyprland event reader always runs (auto page switching needs it). `obs` sources share one websocket per
+  `(host, port, sha256(password))`, open only while some source uses it.
 - **Secrets.** A string input may be `"secret:<name>"`. It is resolved at run time with `secret-tool lookup gato <name>`
   (2 s deadline, 4 KiB cap, cached 5 minutes) and goes only into `GATO_INPUT_<NAME>` or an `http` header, of a source or
   an `http` action (a header value
-  of exactly `secret:<name>`, or a template using the input). In `run`, `args`, `url` and every other template it renders
+  of exactly `secret:<name>`, or a template using the input), or into the daemon's own answer to OBS's auth challenge
+  (an `obs` `password`; resolved in-process on a worker, never in argv, an environment or a log). In `run`, `args`, `url` and every other template it renders
   as an empty string, so it never reaches argv, logs or a render. Never put a secret in `deck.json` or `with`.
 - **File scope.** A `file` path (`~/` is expanded) must resolve, after symlinks, inside `$HOME` or `$XDG_RUNTIME_DIR`. It is
   refused under `~/.ssh`, `~/.gnupg`, `~/.local/share/keyrings`, `~/.password-store` and another block's folder. The file
   is opened with no symlink at the end, must be a regular file and at most 64 KiB, and is re-read on every change.
+- **OBS.** An `obs` state talks obs-websocket v5 over plain `ws://` (tungstenite, no TLS; the HTTP upgrade and its
+  `Sec-WebSocket-Accept` check are the daemon's own) to a LAN host only (HTTP scope's rule; `localhost` means 127.0.0.1; a
+  `.local` name is looked up on every connect, within 2 s, and refused if any address is public). Hello → Identify
+  (`authentication` = base64(sha256(base64(sha256(password + salt)) + challenge)) when OBS asks; `eventSubscriptions` =
+  Scenes | Outputs | Ui) → Identified, then `GetCurrentProgramScene`, `GetStreamStatus`, `GetRecordStatus`,
+  `GetStudioModeEnabled` (and `GetCurrentPreviewScene` while studio mode is on); after that only the events
+  `CurrentProgramSceneChanged`, `CurrentPreviewSceneChanged`, `StreamStateChanged`, `RecordStateChanged` and
+  `StudioModeStateChanged` change the state (no polling). Until identified and read, and whenever the connection is down,
+  the state is `{connected: false, scene: "", streaming: false, recording: false, studio: false, preview: ""}`; scene
+  names are cut to 256 bytes. One connection per `(host, port, sha256(password))`, on its own thread, alive while a source
+  uses it; it reconnects after 1 s doubling to 5 min (reset after a 60 s connection) and logs each new reason once (host
+  and port only). Caps: 1 MiB per message and frame, 5 s TCP connect, 10 s for upgrade + Hello + Identified, 10 s per
+  request (a request past it drops the connection), 64 requests waiting, a ping after 30 s of silence and 10 s to hear
+  back, more than 1000 messages a second for 2 s is a flood; each ends the connection and backs off.
 - **Helper tools.** `curl`, `busctl`, `pw-dump` and `hyprctl` are found on the daemon's own `PATH` (the one systemd or the
   shell started it with), not a fixed path; so is `secret-tool`, except that `/usr/bin/secret-tool` is preferred when it
   exists. Whoever controls the daemon's `PATH` controls these tools.
@@ -425,6 +442,18 @@ v1 inline key draws exactly as before.
   logs `http action to <host>: status <code>` or `… failed: <reason>` (no path, query, headers or body) and shows the key's
   error face (`!`) for 1.5 s (a config reload clears it); other controls only log. The `gato add` confirmation lists each
   as `http <METHOD> <url as written>` under the commands.
+- `obs`: `{ "type": "obs", "request": "<request>", "data": { … } }`. Unknown keys are an error. `request` is one of
+  `SetCurrentProgramScene` (`sceneName`), `ToggleStream`, `ToggleRecord`, `StartStream`, `StopStream`, `StartRecord`,
+  `StopRecord`, `ToggleInputMute` (`inputName`), `SetStudioModeEnabled` (`studioModeEnabled`); each listed field is
+  required and no other is allowed. Text fields are templates of `{input.*}` only (no secret input: the control is an
+  error), non-empty, at most 256 bytes as written and as rendered; `studioModeEnabled` is `true`, `false` or a template
+  rendering to one of them. It goes to the control's own `obs` state's target (host, port, password), or `127.0.0.1:4455`
+  without a password when the control has no `obs` state, through the shared connection when one is open, else on a
+  connection of its own (closed after the answer), 10 s in all. At most one in flight per control (shared with `http`).
+  A refusal (`requestStatus.result` false), a timeout or an unreachable OBS logs `obs action <request> to <host>:<port>
+  failed: <reason>` (never the password) and shows the key's error face for 1.5 s. The `gato add` confirmation lists each
+  as `obs <request> <data>` under the commands, and `gato info` and the confirmation show an `obs` state as "OBS
+  websocket (ws://) at <host>, port <port>" with the hosts.
 `command`, `gato`, `hotkey` and `block` have a 10 s deadline; the whole process group is killed on timeout. A dial turn of N
 ticks (at most 20) repeats `command`, `gato` and `hotkey` N times; a `block` action gets the ticks as an argument instead
 and a `sequence` runs once. In a v2 document `{input.*}` and `{state.*}` are available in `command.run` (which then runs without a shell, see

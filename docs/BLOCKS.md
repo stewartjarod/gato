@@ -77,7 +77,8 @@ A slot is a fixed value, a template, or a `when` list:
   `file:` path must be in the cover-art cache or inside the file scope (`$HOME`/`$XDG_RUNTIME_DIR`, not private folders or
   other blocks). Icon files must be regular files; pictures larger than 2048 x 2048 are not drawn.
 - Actions: `command`, `page`, `hotkey`, `gato`, `toggle`, `sequence` (with `wait` steps), `back`, `block`, `http` (see
-  "The http action"), and the variable actions `set`, `toggle` with `var`, `add` (see "Variables").
+  "The http action"), `obs` (see "The obs action"), and the variable actions `set`, `toggle` with `var`, `add` (see
+  "Variables").
 
 ## One example per behavior
 
@@ -249,7 +250,50 @@ A block for a LAN service (Home Assistant, a NAS, n8n) cannot know its address, 
   (`--resolve`), so a name that points at a public address, now or later (DNS rebinding), is refused and never contacted.
   Requests to these hosts never use a proxy from the environment.
 - `gato info` and the `gato add` confirmation show such an entry as "a host you choose on your network (input `host`)",
-  and the confirmation lists every `http` action as `http <METHOD> <url as written>` under the commands it can run.
+  and the confirmation lists every `http` action as `http <METHOD> <url as written>` under the commands it can run. A
+  block with an `obs` state also shows "OBS websocket (ws://) at …" with its host and port, and each `obs` action as
+  `obs <request> <data>`.
+
+### obs
+
+```json
+{
+  "schema": 1, "name": "obs-record", "description": "OBS recording: red while recording, press to toggle.",
+  "controls": ["key"],
+  "inputs": {
+    "host": { "type": "string", "default": "127.0.0.1", "description": "where OBS runs: localhost, a LAN address or a .local name" },
+    "password": { "type": "string", "description": "secret:<name> holding the obs-websocket password" }
+  },
+  "state": { "use": "obs", "host": "{input.host}", "password": "{input.password}" },
+  "render": {
+    "icon": "glyph:󰑊", "title": "REC",
+    "color": { "when": [ { "if": "not state.connected", "then": "muted" }, { "if": "state.recording", "then": "urgent" } ], "else": "accent" }
+  },
+  "on": { "press": { "type": "obs", "request": "ToggleRecord" } }
+}
+```
+
+State: `{connected, scene, streaming, recording, studio, preview}` (`scene` and `preview` are scene names, `preview` only
+in studio mode). It is read once when the connection opens (current program scene, stream and record status, studio
+mode and its preview scene) and then kept current by OBS's events, never polled. While OBS is not reachable the state is
+`connected: false` with the other fields empty or false, so a block can grey itself out.
+
+- Params, all optional and all templates of `{input.…}` values: `host` (default `127.0.0.1`), `port` (default `4455`, 1-65535)
+  and `password`. obs-websocket is built into OBS 28 and later (Tools → WebSocket Server Settings); Gato talks its v5
+  protocol over plain `ws://` (no TLS, which obs-websocket does not offer either).
+- `host` must be on your network, the same rule as an input-bound `hosts` entry (see "Hosts on your network"): `localhost`,
+  a loopback or private IPv4 address, or a `.local` name, which is looked up on every connect and refused, never
+  contacted, when any address it gives is public. No `hosts` entry is needed for it.
+- `password` must be exactly `{input.<name>}`, and that input must be empty (OBS without a password) or
+  `"secret:<name>"`: the password is looked up in the keyring by the daemon itself, used only to answer OBS's challenge
+  (SHA-256, never sent as is), and never reaches a command line, an environment or a log. A plain-text password makes the
+  control an error.
+- Every `obs` source with the same host, port and password shares one connection, open only while a control using it is
+  shown (or `background`). It reconnects after 1 s, doubling to 5 minutes, back to 1 s once a connection lasted a minute;
+  each new reason is logged once (host and port, never the password).
+- Caps: 1 MiB per message, 10 s to connect and identify, 10 s per request, at most 64 requests waiting, a ping after 30 s
+  of silence (10 s to answer); a server that sends too much, floods, or never finishes the handshake is dropped and retried
+  with the backoff.
 
 ### clock
 
@@ -373,6 +417,7 @@ state (every field missing), so `state.x` is false but `not state.x` is true.
 - A strip segment runs its own `tap`/`swipe-*` when defined. Without them a tap presses the dial and a swipe changes page.
 - `sequence` waits sum to at most 10 s, nest at most 2 deep, and the whole sequence is killed at 10 s.
 - `http` sends one request, see below.
+- `obs` sends one request to OBS, see below.
 - `block` runs the block's own script as `<script> act <input> [ticks]` with the inputs in `GATO_INPUT_*` and the control in
   `GATO_CONTROL` (below). Set `"act": "./x.sh"`
   in `block.json`, or let the `program` state's relative `run` double as the script. `{ "type": "block" }` passes the input that
@@ -407,6 +452,35 @@ state (every field missing), so `state.x` is false but `not state.x` is true.
   editor says the same): since you typed it, it may name any `https` host, or a host on your network over plain `http`;
   it is not held to a block's `hosts`. Inline actions need `"version": 2`.
 
+### The obs action
+
+```json
+"on": {
+  "press": { "type": "obs", "request": "SetCurrentProgramScene", "data": { "sceneName": "{input.scene}" } },
+  "hold":  { "type": "obs", "request": "ToggleInputMute", "data": { "inputName": "Mic/Aux" } }
+}
+```
+
+- `request` is one of these, with the `data` each needs (no other request, no other field):
+
+  | request | data |
+  |---|---|
+  | `SetCurrentProgramScene` | `sceneName` (text) |
+  | `ToggleStream`, `StartStream`, `StopStream` | none |
+  | `ToggleRecord`, `StartRecord`, `StopRecord` | none |
+  | `ToggleInputMute` | `inputName` (text) |
+  | `SetStudioModeEnabled` | `studioModeEnabled` (`true`, `false`, or a template that comes out as `true` or `false`) |
+
+- `data` text is a template of `{input.…}` values (no `{state.…}`, no secret inputs), non-empty and at most 256 bytes, as
+  written and once filled in.
+- It goes to the OBS the control's own `obs` state connects to (same host, port and password), through that state's open
+  connection. A control without an `obs` state (for example a plain key in `deck.json`) sends to `127.0.0.1:4455` without
+  a password; for anything else, use a block with an `obs` state. With no open connection to share, the action opens its
+  own, sends the request and closes it, 10 s in all.
+- At most one request in flight per control (like `http`). OBS refusing the request (an unknown scene, say), a timeout or
+  an unreachable OBS shows the key's error face for 1.5 s and logs one line with the request, the host and OBS's reason,
+  never the password. Inside a `sequence` it runs in step order like any step. Inline actions need `"version": 2`.
+
 ### `GATO_CONTROL`: which control a script runs for
 
 `GATO_CONTROL` is `<serial>:<page-index>:<kind>:<index>`, for example `AL12K1A00042:0:key:3`: the deck serial (only
@@ -429,7 +503,8 @@ Auto page switching is on the page, not the block: `"pages": [ { "name": "Browse
 ## Safety rules for a block author
 
 - **Secrets are environment-only.** An input of `"secret:<name>"` is looked up with `secret-tool lookup gato <name>`. It reaches
-  your script only as `GATO_INPUT_<NAME>` (upper case, `-` becomes `_`), or an `http` header (source or action). In `run`, `args`, `url` and every
+  your script only as `GATO_INPUT_<NAME>` (upper case, `-` becomes `_`), an `http` header (source or action), or the
+  `obs` password the daemon answers OBS's challenge with. In `run`, `args`, `url` and every
   template it renders empty. Never put a secret in `deck.json`, `with`, a script argument or a log line.
 - **No shell for values.** A `command.run` that uses `{input.x}` or `{state.x}` never reaches a shell: it is split into
   words (spaces separate them, `'…'` is literal, `"…"` allows only `\"` and `\\`, `\` escapes one character) and run
@@ -448,13 +523,14 @@ Auto page switching is on the page, not the block: `"pages": [ { "name": "Browse
   (`notify-send -- {state.title}`), where the program supports it.
 - **Scope.** `file` stays inside `$HOME` or `$XDG_RUNTIME_DIR` and out of the private folders and other blocks. `http` (source and
   action) needs the host in `hosts` and `https`, or plain `http` to a host on your network; an input-bound host must be on
-  your network. Scripts run with cwd = the block folder, `PATH` = the daemon's plus `~/.local/bin`.
+  your network. `obs` reaches only a host on your network (`127.0.0.1` by default) and sends only the listed requests. Scripts run with cwd = the block folder, `PATH` = the daemon's plus `~/.local/bin`.
 - **Caps** (an error, never truncation): poll output 64 KiB, stream line 16 KiB, `file` 64 KiB, `http` body 256 KiB, `http` action body 64 KiB and
   response 64 KiB (read, then discarded), cover art
   and `url:` icons 2 MiB and 1024 × 1024 px (`https` from a public host only), `block.json` 256 KiB, `deck.json` 4 MiB, deck and page names
-  64 characters, variables 256 and 64 KiB in all (a value at most 256 bytes), background sources 8. The socket takes lines of at most 64 KiB, 16 clients, and 16 unhandled lines per client.
+  64 characters, variables 256 and 64 KiB in all (a value at most 256 bytes), background sources 8, OBS messages 1 MiB,
+  64 OBS requests waiting per connection, `obs` action text 256 bytes. The socket takes lines of at most 64 KiB, 16 clients, and 16 unhandled lines per client.
   **Deadlines:** poll min(`every`, 20) s, `command`/`gato`/`hotkey`/`block` 10 s, `sequence` 10 s, `http` 5 s (plus at
-  most 2 s to look up a `.local` name).
+  most 2 s to look up a `.local` name), OBS connect and identify 10 s, `obs` request 10 s.
 - A bad block disables only its own controls (the `!` face, plus a `block-error` event on the socket). It never takes the
   deck down.
 - Sources run only while a control using them is on the current page of a connected deck (any page with

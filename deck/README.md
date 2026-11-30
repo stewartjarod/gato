@@ -149,9 +149,10 @@ A control can use a block: `{"use": "github-ci", "with": {"repo": "owner/name"}}
 A missing or broken block, a bad input or a block for the wrong control kind disables only that control: it draws `!` and the
 daemon sends a `block-error` event. The deck itself keeps running.
 
-State sources: `program` (poll or stream), `pipewire`, `mpris`, `hyprland`, `file`, `http`, `clock` and `gato` (the shell's
-pushed state). Only `program` and `http` poll; `pipewire`, `mpris` and `file` share one subscription each (`pw-dump
---monitor`, `busctl --user monitor`, one inotify watcher) that exists only while some source uses it; `clock` ticks on the
+State sources: `program` (poll or stream), `pipewire`, `mpris`, `hyprland`, `file`, `http`, `clock`, `obs`, `var` and `gato`
+(the shell's pushed state). Only `program` and `http` poll; `pipewire`, `mpris` and `file` share one subscription each (`pw-dump
+--monitor`, `busctl --user monitor`, one inotify watcher) and `obs` one websocket per OBS, each existing only while some
+source uses it; `clock` ticks on the
 minute or second its format shows. The Hyprland event reader always runs: auto page switching needs it too.
 
 Limits, enforced as errors and never as truncation (except the one row that says "cut"):
@@ -166,6 +167,8 @@ Limits, enforced as errors and never as truncation (except the one row that says
 | `http` action | `POST`/`PUT`, same host rules (a `deck.json` action: literal url, any `https` host or a LAN host), 5 s, body 64 KiB, response read up to 64 KiB and discarded (status only), no redirects, one request per press, at most one in flight per control; no `Host`/`Content-Length`/`Transfer-Encoding` headers; a failure shows the error face for 1.5 s |
 | input-bound host (`"{input.host}"`) | `localhost`, a private IPv4 literal (not `169.254.169.254`) or a `.local` name; no port, user name or IPv6 literal; trimmed |
 | `.local` name lookup | once per request, 2 s, at most 4 at once; every address loopback/private, else refused; curl pinned to the checked IPv4 address, no proxy |
+| `obs` connection | obs-websocket v5 over plain `ws://` to a LAN host only (default `127.0.0.1:4455`; `.local` looked up on every connect, every address private); password only from a `secret:` input; 1 MiB per message and frame, 5 s TCP connect, 10 s to upgrade and identify, 10 s per request, 64 requests waiting, a ping after 30 s of silence (10 s to answer), over 1000 messages a second for 2 s is a flood; one per `(host, port, sha256(password))`, reconnect 1 s doubling to 5 min |
+| `obs` action | only `SetCurrentProgramScene`, `ToggleStream`, `ToggleRecord`, `StartStream`, `StopStream`, `StartRecord`, `StopRecord`, `ToggleInputMute`, `SetStudioModeEnabled`; data text from `{input.*}` only, 256 bytes; 10 s; at most one in flight per control; a failure shows the error face for 1.5 s |
 | cover art | 2 MiB, PNG or JPEG signature, newest 200 cached |
 | cover art URL | `https` from a public host only: plain `http`, literal loopback/private/link-local IPs, dotless names (`localhost`, LAN names), `*.localhost` and `*.local` are refused; at most 1024 × 1024 px |
 | `block.json` | 256 KiB |
@@ -184,7 +187,8 @@ block's state says `background: true`), and a sleeping deck keeps them running. 
 schedule and last result for 10 minutes, so a quick page flip does not re-run it.
 
 Secrets: a string input `"secret:<name>"` is looked up with `secret-tool lookup gato <name>` and reaches only the child's
-environment (`GATO_INPUT_<NAME>`) or an `http` header, never argv, logs or the render. `file` paths must resolve inside `$HOME`
+environment (`GATO_INPUT_<NAME>`), an `http` header or the daemon's answer to OBS's auth challenge, never argv, logs or the
+render. `file` paths must resolve inside `$HOME`
 or `$XDG_RUNTIME_DIR` and stay out of `~/.ssh`, `~/.gnupg`, `~/.local/share/keyrings`, `~/.password-store` and other blocks'
 folders. Templates (`{state.x}`, `{input.x}`, filters) exist in v2 documents and `block.json` only, and `{{` is a literal `{`.
 A `command.run` with a placeholder runs without a shell: it is split into words and exec'd directly, each value one literal
