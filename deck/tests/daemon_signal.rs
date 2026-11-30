@@ -41,11 +41,12 @@ fn a_stop_signal_writes_pending_variables_then_ends_the_process_by_that_signal()
             .spawn()
             .unwrap();
         let mut c = Client::connect(&socket);
+        // `get` uses another connection, which the daemon may serve before `c`'s line: wait.
         c.send(&json!({"op": "var", "action": "set", "name": "a", "value": 1}).to_string());
-        assert_eq!(get(&socket, "a"), json!(1));
+        wait_until("a = 1", || get(&socket, "a") == json!(1));
         // Within a second of the first write: this one is still pending.
         c.send(&json!({"op": "var", "action": "set", "name": "a", "value": 2}).to_string());
-        assert_eq!(get(&socket, "a"), json!(2));
+        wait_until("a = 2", || get(&socket, "a") == json!(2));
         assert_eq!(unsafe { libc::kill(child.id() as i32, sig) }, 0);
         let deadline = Instant::now() + WAIT;
         let status = loop {
