@@ -420,6 +420,8 @@ fn action_needs_v2(a: &Value) -> bool {
         return false;
     }
     a["type"].as_str().is_some_and(|t| V2_ACTIONS.contains(&t))
+        // A hotkey sent to a window class.
+        || (a["type"] == "hotkey" && a["window"].is_string())
         || ["then", "else"].iter().any(|f| action_needs_v2(&a[*f]))
         || a["steps"]
             .as_array()
@@ -743,7 +745,11 @@ mod tests {
         assert!(needs_v2(&page(
             json!({"keys": {"0": {"action": {"type": "http", "method": "POST", "url": "https://x.org/"}}}})
         )));
+        assert!(!needs_v2(&page(
+            json!({"keys": {"0": {"action": {"type": "hotkey", "keys": "F5", "window": null}}}})
+        )));
         for a in [
+            json!({"type": "hotkey", "keys": "CTRL SHIFT, M", "window": "discord"}),
             json!({"type": "set", "var": "a", "value": 1}),
             json!({"type": "add", "var": "a", "by": 1}),
             json!({"type": "toggle", "var": "a"}),
