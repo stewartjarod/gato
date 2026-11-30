@@ -1,10 +1,12 @@
-//! The `clock` state behavior: `{time, date}` in local time.
+//! The `clock` state behavior: `{time, date}` in local time, or in the IANA zone `tz` names
+//! (read from `/usr/share/zoneinfo`, see [`super::tz`]; a bad name is an error face).
 //!
 //! `format` (default `%H:%M`) gives `time` and `date` (default `%a %d %b`) gives `date`, both
 //! in a strftime subset: `%H %M %S %I %p %a %b %d %Y` and `%%`; anything else stays as written.
 //! The source wakes on the second when either format shows seconds, else on the minute.
 
 use super::shared::{self, Emit, OnDrop};
+use super::tz::{self, Zone};
 use super::SourceSpec;
 use serde_json::{json, Value};
 use std::sync::{Arc, Condvar, Mutex};
@@ -113,7 +115,32 @@ pub fn next_tick(now: Duration, format: &str) -> Duration {
 
 /// The state for one moment.
 pub fn state_at(secs: i64, time_fmt: &str, date_fmt: &str) -> Value {
-    let tm = local(secs);
+    state_in(secs, None, time_fmt, date_fmt)
+}
+
+/// Time fields for a Unix timestamp in a zone.
+pub fn zoned(secs: i64, zone: &Zone) -> Tm {
+    let t = secs + i64::from(zone.offset_at(secs));
+    let day = tz::days(t);
+    let (year, month, d) = tz::civil(day);
+    let into = t.rem_euclid(86_400);
+    Tm {
+        year: year as i32,
+        month: (month - 1) as usize,
+        day: d,
+        weekday: (day + 4).rem_euclid(7) as usize,
+        hour: (into / 3600) as u32,
+        minute: (into / 60 % 60) as u32,
+        second: (into % 60) as u32,
+    }
+}
+
+/// The state for one moment, in `zone` or else local time.
+pub fn state_in(secs: i64, zone: Option<&Zone>, time_fmt: &str, date_fmt: &str) -> Value {
+    let tm = match zone {
+        Some(z) => zoned(secs, z),
+        None => local(secs),
+    };
     json!({"time": format(time_fmt, &tm), "date": format(date_fmt, &tm)})
 }
 
@@ -127,6 +154,10 @@ pub fn start(spec: &SourceSpec, emit: Emit) -> Result<OnDrop, String> {
         .param_text("date")
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DEFAULT_DATE.into());
+    let zone = match spec.param_text("tz").filter(|s| !s.trim().is_empty()) {
+        Some(name) => Some(tz::load(std::path::Path::new(tz::ZONEINFO), name.trim())?),
+        None => None,
+    };
     // Checked per format: joining them could turn a trailing `%` and a leading `S` into `%S`.
     let tick_fmt = if has_seconds(&time_fmt) || has_seconds(&date_fmt) {
         "%S"
@@ -139,8 +170,9 @@ pub fn start(spec: &SourceSpec, emit: Emit) -> Result<OnDrop, String> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
-        emit(shared::state(state_at(
+        emit(shared::state(state_in(
             now.as_secs() as i64,
+            zone.as_ref(),
             &time_fmt,
             &date_fmt,
         )));
@@ -175,6 +207,42 @@ mod tests {
         // Exactly on a boundary: a whole period.
         let edge = Duration::from_secs(1_795_000_000 - 1_795_000_000 % 60);
         assert_eq!(next_tick(edge, "%H:%M"), Duration::from_secs(60));
+    }
+
+    fn spec(params: Value) -> SourceSpec {
+        SourceSpec {
+            behavior: "clock".into(),
+            params: params.as_object().unwrap().clone(),
+            dir: None,
+            env: Vec::new(),
+            hosts: Vec::new(),
+            inputs: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_zone_gives_that_zones_time_and_date() {
+        let zone = Zone::parse(&crate::sources::tz::tests::tzif(
+            &[],
+            &[19800],
+            "<+0530>-5:30",
+        ))
+        .unwrap();
+        // 2026-11-30 20:00:00 UTC is Tuesday 01:30 on 1 December at +05:30.
+        let t = crate::sources::tz::days_from_civil(2026, 11, 30) * 86_400 + 20 * 3600;
+        assert_eq!(
+            state_in(t, Some(&zone), "%H:%M:%S", "%a %d %b %Y"),
+            json!({"time": "01:30:00", "date": "Tue 01 Dec 2026"})
+        );
+    }
+
+    #[test]
+    fn a_bad_zone_is_an_error_face_not_local_time() {
+        let emit: Emit = Arc::new(|_| {});
+        for tz in ["Nowhere/Atlantis", "../../etc/passwd", "/etc/localtime"] {
+            let err = start(&spec(json!({"tz": tz})), emit.clone()).err().unwrap();
+            assert!(err.contains("time zone"), "{tz}: {err}");
+        }
     }
 
     #[test]

@@ -24,6 +24,7 @@ pub mod pipewire;
 pub mod program;
 pub mod shared;
 pub mod stream;
+pub mod tz;
 
 use crate::daemon::Ev;
 use crate::render::LiveOutcome;
@@ -222,9 +223,17 @@ pub fn validate_params(behavior: &str, params: &Map<String, Value>) -> Result<()
             string_param(behavior, params, "key", true)
         }
         "clock" => {
-            known_params(behavior, params, &["format", "date"])?;
+            known_params(behavior, params, &["format", "date", "tz"])?;
             string_param(behavior, params, "format", false)?;
-            string_param(behavior, params, "date", false)
+            string_param(behavior, params, "date", false)?;
+            string_param(behavior, params, "tz", false)?;
+            // A fixed name is checked now; a templated one when the source starts.
+            match params.get("tz").and_then(Value::as_str) {
+                Some(name) if !name.contains('{') && !name.is_empty() => {
+                    tz::check_name(name).map_err(|e| format!("clock 'tz': {e}"))
+                }
+                _ => Ok(()),
+            }
         }
         "file" => file::validate(params),
         "http" => http::validate(params),
@@ -704,6 +713,10 @@ mod tests {
         assert!(ok("mpris", json!({"players": "x"})).is_err());
         assert!(ok("clock", json!({"format": "%H:%M", "date": "%a %d"})).is_ok());
         assert!(ok("clock", json!({"fmt": "%H"})).is_err());
+        assert!(ok("clock", json!({"tz": "Europe/Paris"})).is_ok());
+        assert!(ok("clock", json!({"tz": "{input.tz}"})).is_ok());
+        assert!(ok("clock", json!({"tz": "../etc/passwd"})).is_err());
+        assert!(ok("clock", json!({"tz": 1})).is_err());
         assert!(ok("program", json!({"run": "./a", "per_control": true})).is_ok());
         assert!(ok("program", json!({"run": "./a", "per_control": "yes"}))
             .unwrap_err()
