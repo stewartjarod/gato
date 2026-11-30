@@ -216,8 +216,8 @@ A `hotkey` with `window` (v2) sends the keys to a window of that class while ano
 mute in a voice app from any workspace (the `meeting-mute` block). The keys go to the window of that class focused most
 recently, down and up again like Omarchy's own bindings, which keeps modifiers from sticking. If no window of that
 class is open, nothing is sent (never to the focused window instead) and the key shows its error face. Some apps
-ignore keys while they are not focused, and Discord, Meet and Zoom are apps to test, not proven ones: check each app
-by hand before you rely on it. A key name Hyprland doesn't know, or a window that closes mid-send, is not reported
+ignore keys while they are not focused: Google Meet in Firefox is confirmed; Discord, Zoom and Teams are apps to test,
+not proven ones: check each app by hand before you rely on it. A key name Hyprland doesn't know, or a window that closes mid-send, is not reported
 (`hyprctl eval` still exits 0). In `deck.json` the class is written out; see
 [docs/BLOCKS.md](docs/BLOCKS.md#a-hotkey-sent-to-a-window).
 

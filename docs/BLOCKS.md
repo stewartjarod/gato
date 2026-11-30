@@ -457,8 +457,9 @@ to the focused window as before.
   keys N times. At most one send per control is in flight; a press meanwhile is dropped.
 - A key name Hyprland doesn't know, or a window that closes mid-send, is not reported: `hyprctl eval` exits 0 either
   way, so the key shows no error face. Only a missing window (before sending) or `hyprctl` failing to run is.
-- Some apps ignore keys while they are not focused (some Chromium and Electron pages, games). Discord, Meet and Zoom
-  are apps to test, not proven ones: check each app by hand before you rely on it.
+- Some apps ignore keys while they are not focused (some Chromium and Electron pages, games). Google Meet in Firefox
+  is confirmed working with the Meet tab active in that window; Discord, Zoom and Teams are apps to test, not proven
+  ones: check each app by hand before you rely on it.
 - A control has one request slot per press, shared by window hotkeys, `http` and `obs`. Every such step of one action
   (a `sequence` may mix them, say a scene switch, start streaming and a hotkey to the chat app) shares it and runs in
   step order; only the last one reports, and the key shows its error face when any of them failed. A press while the
@@ -636,7 +637,7 @@ hand first (`hyprctl clients` shows the class; apps change their shortcuts and c
 | App | `keys` | `class` |
 |---|---|---|
 | Discord | `CTRL SHIFT, M` | `discord` (check by hand) |
-| Google Meet | `CTRL, D` | your browser's class; the keys go to its window focused most recently, which must be the Meet tab (check by hand) |
+| Google Meet | `CTRL, D` | your browser's class (`firefox` confirmed); the keys go to its window focused most recently, whose active tab must be Meet |
 | Zoom | `ALT, A` | Zoom's main window class (check by hand) |
 | Microsoft Teams | `CTRL SHIFT, M` | the Teams app's or your browser's class (check by hand) |
 
