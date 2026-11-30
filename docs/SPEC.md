@@ -101,6 +101,7 @@ Trigger → Elgato menu rows) are repointed.
 | Teleprompter scripts | `~/.local/share/omarchy-gato/scripts/` | user / PrompterTab |
 | Deck config (decks by serial → model → pages → keys/dials/strip/pedals; brightness; sleep timeout; top-level `handBack`) | `~/.config/omarchy/gato/deck.json` | DeckService's store; written by the DeckTab editor and by the `gato` command, which share `deck.json.lock` |
 | Session memory (last tab, Screen-off flag) | `~/.local/state/gato/state.json` | Service |
+| Daemon variables (`var` state, `set`/`toggle`/`add` actions, the `var` op); a file that cannot be read as variables is renamed `vars.json.bad` and the daemon starts with none | `$XDG_STATE_HOME/gato/vars.json` (default `~/.local/state/gato/`) | gato-deck, at most one write a second (and at stop) |
 Dirs 0700, files 0600, writes atomic (tmp + rename), debounced 400 ms.
 
 **One-time imports on first run** (read-only on the old files, never modify them): keylights
@@ -163,17 +164,20 @@ Client → daemon: `{"op":"hello","client":"gato","version":1}` · `{"op":"devic
 `{"op":"theme","palette":{"background":"#…","foreground":"#…","accent":"#…","muted":"#…","urgent":"#…"}}` ·
 `{"op":"sleep"}` · `{"op":"wake"}` · `{"op":"reload"}` · `{"op":"identify","serial":S}` (flash the deck) ·
 `{"op":"press","serial":S,"control":"key|dial|strip|pedal","index":N}` (runs the real action: the same path as a hardware press,
-a tap of down then up, so sleep, lock, gestures and `input` events apply; an unknown serial or an index the model lacks gets an `error` event with code `bad-request`).
+a tap of down then up, so sleep, lock, gestures and `input` events apply; an unknown serial or an index the model lacks gets an `error` event with code `bad-request`) ·
+`{"op":"var","action":"get","name":N}` (answered with `{"ev":"var","name":N,"value":V|null,"exists":B}`) ·
+`{"op":"var","action":"list"}` (answered with `{"ev":"vars","vars":{N:V,…}}`, at most 64 KiB of variables) ·
+`{"op":"var","action":"set","name":N,"value":V}` · `{"op":"var","action":"unset","name":N}` (daemon variables, see "Variables"; a bad name, a bad value or a change past a cap gets `bad-request` and stores nothing).
 Daemon → client: `{"ev":"hello","version":1,"daemon":"x.y.z","caps":["v2"]}` (`caps` lists optional capabilities; `v2` = reads deck.json version 2; daemons without `caps` do not read v2) ·
 `{"ev":"palette","palette":{"background":"#…","foreground":"#…","accent":"#…","muted":"#…","urgent":"#…"}}` (the keys palette the daemon draws with, `#rrggbb`, reply to `palette`) ·
 `{"ev":"devices","devices":[{"serial":S,"kind":"Mk2","keys":15,"cols":5,"rows":3,"dials":0,"strip":null,"pedals":0,"page":0,"connected":true}]}` ·
 `{"ev":"input","serial":S,"control":"key|dial|strip|pedal","index":N,"action":"down|up|cw|ccw|press|release|tap|swipe-left|swipe-right","ticks":N}` ·
 `{"ev":"page","serial":S,"page":N}` · `{"ev":"error","code":"permission|busy|config|…","message":"…"}`.
 Unknown ops get an `error` event, never a disconnect. Version bump on any breaking change.
-Limits (the daemon disconnects, it never grows or waits): only clients running as the daemon's own uid are served (`SO_PEERCRED`); the socket is the only access control, so any process of that user may connect, and there is no idle timeout. A line over 64 KiB closes the connection; the daemon stops reading a client while 16 of its lines wait to be handled (the socket then pushes back on the sender; so at most 16 × 16 × 64 KiB = 16 MiB of unhandled input in all); at most 16 clients at once (the 17th gets `{"ev":"error","code":"busy","message":"too many clients"}` and is closed; `gato` reports "gato-deck is busy (too many clients)"); events wait in a per-client queue that never holds up the event loop, and a client with over 4 MiB queued (it stopped reading) is dropped. `state` keeps at most 256 keys and 1 MiB in all (`bad-request` beyond). The socket folder is created 0700 and must be a real directory owned by the user.
+Limits (the daemon disconnects, it never grows or waits): only clients running as the daemon's own uid are served (`SO_PEERCRED`); the socket is the only access control, so any process of that user may connect, and there is no idle timeout. A line over 64 KiB closes the connection; the daemon stops reading a client while 16 of its lines wait to be handled (the socket then pushes back on the sender; so at most 16 × 16 × 64 KiB = 16 MiB of unhandled input in all); at most 16 clients at once (the 17th gets `{"ev":"error","code":"busy","message":"too many clients"}` and is closed; `gato` reports "gato-deck is busy (too many clients)"); events wait in a per-client queue that never holds up the event loop, and a client with over 4 MiB queued (it stopped reading) is dropped. `state` keeps at most 256 keys and 1 MiB in all (`bad-request` beyond); `var` at most 256 variables and 64 KiB in all. The socket folder is created 0700 and must be a real directory owned by the user.
 Additions made by the daemon (backwards-compatible): `devices` entries also carry `name`, `pages`,
 `brightness`, `sleeping`, and `status` (`ok|busy|nohid|permission`); `strip` is `{"segments","w","h"}` or null;
-Pedal reports `keys:0, pedals:3`; `error` may carry `serial`; codes `busy|permission|nohid|open|config|bad-request|unknown-op`;
+Pedal reports `keys:0, pedals:3`; `error` may carry `serial`; codes `busy|permission|nohid|open|config|bad-request|unknown-op|var`;
 `page` accepts `"next"|"prev"`; strip swipe-left = next page (unless the segment's `on` defines the swipe). Lock detection: Omarchy locks via the shell's
 ext-session-lock (logind never sees it), so the daemon polls `hyprctl -j monitors` for the `LOCK` blocker
 (as `omarchy-hyprland-session-locked` does). Hotkeys use `hyprctl -q eval "hl.dispatch(hl.dsp.send_shortcut({...}))"`
@@ -276,6 +280,14 @@ against their spec, and an input a block does not declare is rejected.
 | `http` | `url` (template), `path` (dot path into the JSON), `every` (default 60, at least 10), `headers` (name to template) | the JSON object at `path` (anything else: `{"value": …}`) |
 | `clock` | `format` (default `%H:%M`), `date` (default `%a %d %b`); a strftime subset: `%H %M %S %I %p %a %b %d %Y %%`; `tz` (template; an IANA zone from `/usr/share/zoneinfo`, default local time) | `time`, `date` |
 | `gato` | `key`, a native state key pushed by the shell | `{"value": <pushed value>}` (the daemon reads its pushed states; there is no process) |
+| `var` | `name` (template from `{input.*}`; must render to `[a-z0-9_.-]{1,64}`, else the control is an error) | `{"value": <variable>}` (`null` when unset; held by the daemon, no process) |
+
+Any `state` may also say **`background: true`**: the source keeps running, and its state current, while the block is on any
+page of a connected deck, not only the shown one (no action fires off-page; a source script may do its own side effect).
+At most 8 background sources per daemon, counted as distinct sources (a source shared by several controls counts once;
+`var` and `gato` are not sources); the first 8 in control order (deck serial, page, control kind, index) keep running, the
+rest run only while shown, with one log line each time that list changes. Background sources stop on deck disconnect and
+reload exactly like shown ones (a stream 5 s later).
 
 Rules a block author must know:
 - `program` without `shell` runs `run` as a program with `args` as argv and no shell. `run` is a bare name looked up on
@@ -294,7 +306,8 @@ Rules a block author must know:
   after 1 s doubling to 5 min (reset after a 60 s run). Output over a cap, or that is not a JSON object, is an error
   (the `!` face), never truncated. Stream updates are coalesced to the newest, about 20 a second; more than 1000 lines a
   second for 2 s in a row counts as a flood and restarts the stream.
-- Sources run only while a control using them is on the current page of a connected deck. A sleeping deck keeps its
+- Sources run only while a control using them is on the current page of a connected deck (or, with `background: true`,
+  on any page of one; see above). A sleeping deck keeps its
   sources running, so it wakes to fresh values. Identical `(block, inputs)` pairs share one source across keys and decks.
   A stream no longer wanted stops after 5 s; a poll no longer wanted keeps its schedule and last result for 10 minutes, so
   flipping back within `every` does not run it again. `pipewire`, `mpris` and `file` share one subscription each (one
@@ -338,6 +351,19 @@ Rules a block author must know:
   still inside after symlinks. An `icon` typed in `deck.json` (inline or on a `use` key) keeps the v1 rule: any regular
   file. `asset:` needs version 2.
 
+**Variables.** Daemon-held values, global to the daemon and keyed by name (`[a-z0-9_.-]{1,64}`), so several controls can
+share one (`counter` with different `name` inputs keeps separate counts). A value is `true`, `false`, a number or text of at
+most 256 bytes (UTF-8); at most 256 variables and 64 KiB in all, measured as the compact JSON object `vars.json` holds. A
+change past a cap (a new name at 256, or one that would pass 64 KiB), a wrong type (`toggle` on a non-bool, `add` on a
+non-number, a sum that is not finite) or a bad rendered name stores nothing: a key's change is reported as
+`{"ev":"error","code":"var","serial":S,"message":…}` (logged once until the message changes), a socket change as
+`bad-request`. A change redraws every shown control whose `var` source has that name, at once (no polling). In a `sequence`
+a variable step applies when the sequence reaches it, after earlier waits. There is no automatic clean-up: manage them with
+`gato ctl var list|get|set|unset` or the `var` op. Persisted to `$XDG_STATE_HOME/gato/vars.json` (folder 0700, file 0600,
+temp file + rename, at most one write a second and once at stop), read at start through the capped regular-file reader
+(80 KiB, `O_NONBLOCK`, a regular file); a file that is not an object of valid names and values within the caps is renamed
+to `vars.json.bad` (replacing an older one, logged) and the daemon starts with none.
+
 **Render** (`render.<slot>`): `icon` (`glyph:X`, `file:PATH`, `asset:FILE`, `url:https://…` or candidates joined by `|`, the first that
 exists wins),
 `title`, `value`, `caption` (one or two lines separated by `\n`), `band`, `bandColor`, `color` (key background),
@@ -360,6 +386,10 @@ v1 inline key draws exactly as before.
   (cwd = the block folder, inputs in `GATO_INPUT_*`, the control in `GATO_CONTROL`, no shell; `input` defaults to the input that fired, `ticks` is the dial
   turn count). The script is the block's `act`; if there is none, a `program` state whose `run` is a literal relative path
   (not `shell`, no placeholders) is used; otherwise the control is a config error.
+- `set`: `{ "type": "set", "var": "<name>", "value": <true|false|number|text> }`; `toggle` with `var` (and no
+  `if`/`then`/`else`): `{ "type": "toggle", "var": "<name>" }` flips a `true`/`false` variable (absent becomes `true`);
+  `add`: `{ "type": "add", "var": "<name>", "by": <number> }` (absent starts from 0; a dial turn of N ticks adds N × `by`).
+  `var` may use `{input.*}` (`{state.*}` renders empty) and must render to a variable name. See "Variables".
 `command`, `gato`, `hotkey` and `block` have a 10 s deadline; the whole process group is killed on timeout. A dial turn of N
 ticks (at most 20) repeats `command`, `gato` and `hotkey` N times; a `block` action gets the ticks as an argument instead
 and a `sequence` runs once. In a v2 document `{input.*}` and `{state.*}` are available in `command.run` (which then runs without a shell, see

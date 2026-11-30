@@ -36,7 +36,7 @@ Unknown keys are errors. Every field:
 | `description` | yes | one line |
 | `controls` | yes | non-empty list of `key`, `dial`, `strip`, `pedal`; the block can be used only on those |
 | `inputs` | no | `{ name: { "type": "string" \| "number" \| "bool" \| "enum" \| "color", "required": bool, "default": v, "values": [...] (enum only), "description": "..." } }`. A `color` is `#rrggbb` or `accent`, `muted`, `urgent`, `foreground`, `background`. |
-| `state` | no | one state source, `{ "use": "<behavior>", ...params }` (below) |
+| `state` | no | one state source, `{ "use": "<behavior>", ...params }` (below); add `"background": true` to keep it running off-page (see "Background sources") |
 | `render` | no | slots `icon`, `title`, `value`, `caption`, `band`, `bandColor`, `color`, `progress` |
 | `on` | no | `{ input: action }`; inputs `press`, `release`, `hold`, `double` (keys), `cw`, `ccw`, `press`, `release` (dials), `press`, `release` (pedals) |
 | `hosts` | no | hostnames an `http` source or a `url:` icon may reach |
@@ -76,7 +76,8 @@ A slot is a fixed value, a template, or a `when` list:
   `hosts`. A block's
   `file:` path must be in the cover-art cache or inside the file scope (`$HOME`/`$XDG_RUNTIME_DIR`, not private folders or
   other blocks). Icon files must be regular files; pictures larger than 2048 x 2048 are not drawn.
-- Actions: `command`, `page`, `hotkey`, `gato`, `toggle`, `sequence` (with `wait` steps), `back`, `block`.
+- Actions: `command`, `page`, `hotkey`, `gato`, `toggle`, `sequence` (with `wait` steps), `back`, `block`, and the
+  variable actions `set`, `toggle` with `var`, `add` (see "Variables").
 
 ## One example per behavior
 
@@ -263,6 +264,64 @@ The value Gato's shell pushes under `key` (`lights.on`, `lights.brightness`, `li
 `camera.inUse`, `camera.off`, `prompter.connected`, `prompter.mode`, `prompter.screenOff`, `prompter.playing`,
 `prompter.autopilot`) arrives as `state.value`. No process runs.
 
+### var
+
+```json
+{
+  "schema": 1, "name": "counter", "description": "Counts presses; hold resets it.",
+  "controls": ["key", "dial"],
+  "inputs": { "name": { "type": "string", "default": "count" } },
+  "state": { "use": "var", "name": "count.{input.name}" },
+  "render": { "title": "{input.name}", "value": "{state.value|default:'0'}" },
+  "on": {
+    "press": { "type": "add", "var": "count.{input.name}", "by": 1 },
+    "hold":  { "type": "set", "var": "count.{input.name}", "value": 0 },
+    "cw":    { "type": "add", "var": "count.{input.name}", "by": 1 },
+    "ccw":   { "type": "add", "var": "count.{input.name}", "by": -1 }
+  }
+}
+```
+
+The daemon variable named by `name` arrives as `state.value` (`null` until something sets it). `name` may use
+`{input.*}` and must come out as `[a-z0-9_.-]{1,64}`; otherwise the control shows `!`. No process runs. See "Variables".
+
+## Variables
+
+Variables are values the daemon remembers for you: a counter, a mode, a "muted" flag that a key flips. They are global to
+the daemon and keyed by name, so two keys reading `count.a` show the same number, and two `counter` keys with different
+`name` inputs count separately.
+
+- Read one with `{ "use": "var", "name": "<name>" }`; its `state.value` is the value.
+- Change them with actions (each `var` may use `{input.*}`; `{state.*}` renders empty):
+  - `{ "type": "set", "var": "mode", "value": "work" }`: the value is `true`, `false`, a number or text of at most 256 bytes.
+  - `{ "type": "toggle", "var": "muted" }`: flips `true`/`false`; an unset one becomes `true`. (A `toggle` with `if`, `then`
+    and `else` is the other toggle; one action cannot have both.)
+  - `{ "type": "add", "var": "count", "by": 1 }`: adds to a number; an unset one starts from 0. A dial turn of N ticks adds
+    N × `by`.
+- A change redraws every key showing that variable at once (no polling). In a `sequence` a variable step applies when the
+  sequence reaches it, after the waits before it.
+- **Caps:** at most 256 variables and 64 KiB in all (the size of `vars.json`). A change past a cap, `toggle` on a
+  non-bool, `add` on a non-number or a name that does not render to `[a-z0-9_.-]{1,64}` changes nothing; the deck's
+  clients get an `error` event (code `var`) and the daemon log says why once.
+- They survive restarts in `~/.local/state/gato/vars.json` (`$XDG_STATE_HOME`; folder 0700, file 0600, written at most
+  once a second). There is no automatic clean-up: `gato ctl var list`, `get <name>`, `set <name> <json>` and
+  `unset <name>` (or the socket `var` op) manage them.
+
+## Background sources
+
+A source normally runs only while a control using it is on the shown page. `"background": true` on the block's `state`
+keeps it running, and its state current, while the block is on any page of a connected deck:
+
+```json
+"state": { "use": "program", "run": "./timer.sh", "mode": "stream", "per_control": true, "background": true }
+```
+
+Use it for a source whose script must notice something off-page (a timer that rings at zero with its own `notify-send`).
+Actions never fire off-page. At most 8 background sources run per daemon: a source shared by several keys counts once, and
+`var` and `gato` state are not sources. The first 8 in deck order (serial, page, kind, index) keep running; the rest run
+only while shown, and the daemon logs one line saying which. Unplugging the deck or a reload that removes the block stops
+background sources exactly like shown ones (a stream 5 s later). Blocks without `background` cost nothing extra.
+
 ## Actions beyond `command`
 
 A `toggle` decides against `state`, so its block needs a `state` source; in a stateless block the condition reads an empty
@@ -332,11 +391,12 @@ Auto page switching is on the page, not the block: `"pages": [ { "name": "Browse
   host in `hosts` and `https`. Scripts run with cwd = the block folder, `PATH` = the daemon's plus `~/.local/bin`.
 - **Caps** (an error, never truncation): poll output 64 KiB, stream line 16 KiB, `file` 64 KiB, `http` body 256 KiB, cover art
   and `url:` icons 2 MiB and 1024 × 1024 px (`https` from a public host only), `block.json` 256 KiB, `deck.json` 4 MiB, deck and page names
-  64 characters. The socket takes lines of at most 64 KiB, 16 clients, and 16 unhandled lines per client.
+  64 characters, variables 256 and 64 KiB in all (a value at most 256 bytes), background sources 8. The socket takes lines of at most 64 KiB, 16 clients, and 16 unhandled lines per client.
   **Deadlines:** poll min(`every`, 20) s, `command`/`gato`/`hotkey`/`block` 10 s, `sequence` 10 s.
 - A bad block disables only its own controls (the `!` face, plus a `block-error` event on the socket). It never takes the
   deck down.
-- Sources run only while a control using them is on the current page of a connected deck; identical `(block, inputs)` share one.
+- Sources run only while a control using them is on the current page of a connected deck (any page with
+  `background: true`, at most 8); identical `(block, inputs)` share one.
 
 ## Using and installing blocks with `gato`
 

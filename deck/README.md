@@ -82,6 +82,7 @@ When a deck cannot be used, the daemon sends one `error` event per change, with 
 | `nohid` | the USB device has no HID driver bound. Replug the deck, or stop the process that claimed it. |
 | `open` | the device could not be opened; the message says why. |
 | `config` | `deck.json` is invalid. The last good config stays active. |
+| `var` | a key's `set`/`toggle`/`add` was refused (bad name, wrong type, or past the variable caps); nothing was stored. |
 
 Clients that connect later get the current device errors and config error again.
 
@@ -168,9 +169,12 @@ Limits, enforced as errors and never as truncation (except the one row that says
 | deck and page name / error message | 64 characters (longer is refused) / cut to 4 KiB in `error` and `block-error` events |
 | stream restart backoff | 1 s doubling to 5 min, reset after a 60 s run |
 | stream updates | coalesced to the newest, about 20 a second; over 1000 lines a second for 2 s restarts it |
+| variables (`var`, `set`/`toggle`/`add`, the `var` op) | 256 names of `[a-z0-9_.-]{1,64}`, 64 KiB in all, a text value 256 bytes; past a cap a change is refused and nothing stored |
+| `vars.json` | `$XDG_STATE_HOME/gato/vars.json`, 0700 folder / 0600 file, atomic, at most one write a second; read capped at 80 KiB at start (a broken one is renamed `vars.json.bad`) |
+| `background` sources | 8 per daemon (a shared source counts once; `var` is not a source); the rest run only while shown |
 
-Sources run only while a control using them is on the current page of a connected deck, and a sleeping deck keeps them
-running. Identical `(block, inputs)` pairs share one source. A stream stops 5 s after nothing wants it, and a poll keeps its
+Sources run only while a control using them is on the current page of a connected deck (or on any of its pages when the
+block's state says `background: true`), and a sleeping deck keeps them running. Identical `(block, inputs)` pairs share one source. A stream stops 5 s after nothing wants it, and a poll keeps its
 schedule and last result for 10 minutes, so a quick page flip does not re-run it.
 
 Secrets: a string input `"secret:<name>"` is looked up with `secret-tool lookup gato <name>` and reaches only the child's

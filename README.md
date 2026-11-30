@@ -288,6 +288,7 @@ slower, stop and more). The scripts in these blocks are POSIX sh plus coreutils/
 | Deck layout and settings | `~/.config/omarchy/gato/deck.json` | Stream Deck tab |
 | Teleprompter scripts | `~/.local/share/omarchy-gato/scripts/` | You, or the Prompter tab |
 | Session memory (last tab, Screen off) | `~/.local/state/gato/state.json` | Gato |
+| Deck variables (`var` blocks, `gato ctl var`; a broken file is kept as `vars.json.bad`) | `~/.local/state/gato/vars.json` | The daemon |
 | Installed blocks (`gato add`) | `~/.config/omarchy/gato/blocks/` | `gato add` |
 | Cover-art cache | `~/.cache/gato/art` | The daemon |
 | `gato add` fetch folder (emptied after each run) | `~/.cache/gato/fetch` | `gato add` |
@@ -361,7 +362,7 @@ Files and settings to remove yourself if you want them gone too:
 
 - `~/.config/omarchy/gato/` (settings, including `deck.json`; remote blocks added with `gato add` live in
   `~/.config/omarchy/gato/blocks/`)
-- `~/.local/state/gato/` (session memory)
+- `~/.local/state/gato/` (session memory and deck variables)
 - `~/.local/share/omarchy-gato/scripts/` (teleprompter scripts)
 - `~/.local/bin/gato-src-*` (your live-source scripts)
 - `~/.cache/gato/` (cover-art cache and the empty `gato add` fetch folder)
