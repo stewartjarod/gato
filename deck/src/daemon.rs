@@ -1830,10 +1830,16 @@ impl Daemon {
                 };
                 self.run_action(serial, branch, repeat, refresh, cx);
             }
+            // Refused at load (the control is an error); never the focused window instead.
+            Action::Hotkey {
+                window_not_text: true,
+                ..
+            } => self.window_not_text(cx),
             // Dial ticks repeat inside the one step: the window is looked up once.
             Action::Hotkey {
                 keys,
                 window: Some(window),
+                ..
             } => {
                 if let Some(step) = self.window_key_step(&keys, &window, repeat, cx, &mut []) {
                     self.spawn_steps(serial, vec![step], ACTION_TIMEOUT, refresh);
@@ -1909,8 +1915,13 @@ impl Daemon {
     fn plan_steps(&mut self, action: &Action, cx: &ActCx, out: &mut Vec<Step>) {
         match action {
             Action::Hotkey {
+                window_not_text: true,
+                ..
+            } => self.window_not_text(cx),
+            Action::Hotkey {
                 keys,
                 window: Some(window),
+                ..
             } => {
                 if let Some(step) = self.window_key_step(keys, window, 1, cx, out) {
                     out.push(step);
@@ -2134,6 +2145,13 @@ impl Daemon {
         }
     }
 
+    /// A hotkey whose `window` is not text: refused, never sent to the focused window instead.
+    /// Such a control is already an error at load, so this is a guard only.
+    fn window_not_text(&mut self, cx: &ActCx) {
+        log::warn!("hotkey not sent: 'window' must be text");
+        self.show_key_error(cx.id.clone());
+    }
+
     /// Mark a control's requests (`http`, `obs`, window hotkey) as in flight. False (and one log
     /// line until they are done) while an earlier action's still are: at most one action's
     /// requests per control at a time.
@@ -2209,8 +2227,14 @@ impl Daemon {
             // Sent to a window on the worker instead (see `window_key_step`).
             Action::Hotkey {
                 window: Some(_), ..
+            }
+            | Action::Hotkey {
+                window_not_text: true,
+                ..
             } => return None,
-            Action::Hotkey { keys, window: None } => match &scope {
+            Action::Hotkey {
+                keys, window: None, ..
+            } => match &scope {
                 None => actions::hotkey_command(keys),
                 Some(scope) => actions::hotkey_command(&render_str(keys, scope)),
             },

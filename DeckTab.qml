@@ -651,6 +651,7 @@ Item {
           control: root.cursor.control
           rows: root.rows
           slot: root.slotNow()
+          version: root.device ? root.device.savedVersion : 2
           rowIndex: root.fieldRow
           editing: root.editing
           errorText: root.fieldRow >= 0 ? root.error : ""

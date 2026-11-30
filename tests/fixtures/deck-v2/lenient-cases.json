@@ -1,0 +1,378 @@
+{
+  "about": "deck.json slots with keys 0.3.0 ignored or that a later version reads differently (ruling F11), shared by deck/src/config.rs (parse + controls::resolve_file + deck_warnings) and DeckModel.js (validateDocument + slotWindowError + documentWarnings). Each slot is put at index 3 of page 0 of deck S, in a document of version 2 (v2) or 1. 'error': text the document's first error contains (null: it loads); 'control_error': that control's own error, the ! face (null: it works); 'warnings': gato check / editor warnings.",
+  "cases": [
+    {
+      "note": "0.3.0 keys in a v1 inline source are ignored",
+      "control": "keys",
+      "v2": false,
+      "slot": {
+        "label": "x",
+        "source": {
+          "run": "date",
+          "per_control": true
+        }
+      },
+      "error": null,
+      "control_error": null,
+      "warnings": [
+        "/decks/S/pages/0/keys/3/source: live source: 'per_control' is ignored in version 1 (it only works in a block's program state)"
+      ]
+    },
+    {
+      "control": "keys",
+      "v2": false,
+      "slot": {
+        "label": "x",
+        "source": {
+          "run": "date",
+          "background": true
+        }
+      },
+      "error": null,
+      "control_error": null,
+      "warnings": [
+        "/decks/S/pages/0/keys/3/source: live source: 'background' is ignored in version 1 (it only works in a block's state)"
+      ]
+    },
+    {
+      "control": "keys",
+      "v2": false,
+      "slot": {
+        "source": {
+          "run": "date",
+          "per_control": null,
+          "background": null
+        }
+      },
+      "error": null,
+      "control_error": null,
+      "warnings": []
+    },
+    {
+      "control": "keys",
+      "v2": true,
+      "slot": {
+        "source": {
+          "run": "date",
+          "per_control": null,
+          "background": null
+        }
+      },
+      "error": null,
+      "control_error": null,
+      "warnings": []
+    },
+    {
+      "note": "v2 keeps them meaningful",
+      "control": "keys",
+      "v2": true,
+      "slot": {
+        "source": {
+          "run": "date",
+          "per_control": true
+        }
+      },
+      "error": "live source: 'per_control' only works in a block's program state",
+      "control_error": null,
+      "warnings": []
+    },
+    {
+      "control": "keys",
+      "v2": true,
+      "slot": {
+        "source": {
+          "run": "date",
+          "background": false
+        }
+      },
+      "error": "live source: 'background' only works in a block's state",
+      "control_error": null,
+      "warnings": []
+    },
+    {
+      "control": "keys",
+      "v2": true,
+      "slot": {
+        "action": {
+          "type": "toggle",
+          "var": "a",
+          "if": "state.on",
+          "then": {
+            "type": "back"
+          },
+          "else": {
+            "type": "back"
+          }
+        }
+      },
+      "error": null,
+      "control_error": null,
+      "warnings": [
+        "/decks/S/pages/0/keys/3/action: toggle: 'var' next to 'if', 'then' and 'else' is ignored (a classic toggle)"
+      ]
+    },
+    {
+      "control": "keys",
+      "v2": true,
+      "slot": {
+        "action": {
+          "type": "toggle",
+          "var": "a",
+          "then": {
+            "type": "back"
+          },
+          "else": {
+            "type": "back"
+          }
+        }
+      },
+      "error": "toggle needs 'if' with 'then' and 'else', or 'var'",
+      "control_error": null,
+      "warnings": [
+        "/decks/S/pages/0/keys/3/action: toggle: 'var' next to 'if', 'then' and 'else' is ignored (a classic toggle)"
+      ]
+    },
+    {
+      "note": "window problems refuse that control only, never the file",
+      "control": "keys",
+      "v2": true,
+      "slot": {
+        "action": {
+          "type": "hotkey",
+          "keys": "F5",
+          "window": 5
+        }
+      },
+      "error": null,
+      "control_error": "action: hotkey 'window' must be text",
+      "warnings": []
+    },
+    {
+      "control": "keys",
+      "v2": true,
+      "slot": {
+        "action": {
+          "type": "hotkey",
+          "keys": "F5",
+          "window": [
+            "discord"
+          ]
+        }
+      },
+      "error": null,
+      "control_error": "action: hotkey 'window' must be text",
+      "warnings": []
+    },
+    {
+      "control": "keys",
+      "v2": false,
+      "slot": {
+        "action": {
+          "type": "hotkey",
+          "keys": "F5",
+          "window": "discord"
+        }
+      },
+      "error": null,
+      "control_error": "action: hotkey 'window' needs version 2",
+      "warnings": []
+    },
+    {
+      "control": "keys",
+      "v2": true,
+      "slot": {
+        "action": {
+          "type": "hotkey",
+          "keys": "F5",
+          "window": "{input.app}"
+        }
+      },
+      "error": null,
+      "control_error": "action: hotkey 'window' in deck.json must be written out",
+      "warnings": []
+    },
+    {
+      "control": "keys",
+      "v2": true,
+      "slot": {
+        "action": {
+          "type": "hotkey",
+          "keys": "F5",
+          "window": "{input.app"
+        }
+      },
+      "error": null,
+      "control_error": "action: hotkey 'window': unterminated '{' at position 0",
+      "warnings": []
+    },
+    {
+      "control": "keys",
+      "v2": true,
+      "slot": {
+        "action": {
+          "type": "hotkey",
+          "keys": "F5",
+          "window": "disc ord"
+        }
+      },
+      "error": null,
+      "control_error": "action: hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters",
+      "warnings": []
+    },
+    {
+      "control": "keys",
+      "v2": true,
+      "slot": {
+        "action": {
+          "type": "hotkey",
+          "keys": "F5",
+          "window": null
+        }
+      },
+      "error": null,
+      "control_error": null,
+      "warnings": []
+    },
+    {
+      "control": "keys",
+      "v2": true,
+      "slot": {
+        "on": {
+          "hold": {
+            "type": "sequence",
+            "steps": [
+              {
+                "type": "wait",
+                "ms": 10
+              },
+              {
+                "type": "hotkey",
+                "keys": "F5",
+                "window": "-x"
+              }
+            ]
+          }
+        }
+      },
+      "error": null,
+      "control_error": "on 'hold': hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters",
+      "warnings": []
+    },
+    {
+      "control": "keys",
+      "v2": true,
+      "slot": {
+        "action": {
+          "type": "toggle",
+          "if": "state.on",
+          "then": {
+            "type": "hotkey",
+            "keys": "F5",
+            "window": "{state.c}"
+          },
+          "else": {
+            "type": "back"
+          }
+        }
+      },
+      "error": null,
+      "control_error": "action: toggle 'then': hotkey 'window' in deck.json must be written out",
+      "warnings": []
+    },
+    {
+      "note": "any other problem still refuses the file",
+      "control": "keys",
+      "v2": true,
+      "slot": {
+        "action": {
+          "type": "hotkey",
+          "keys": "F5",
+          "window": "disc ord"
+        },
+        "color": "#zz"
+      },
+      "error": "'#zz' is not #rgb or #rrggbb",
+      "control_error": null,
+      "warnings": []
+    },
+    {
+      "control": "keys",
+      "v2": true,
+      "slot": {
+        "action": {
+          "type": "hotkey",
+          "keys": "SUPER;, x",
+          "window": "disc ord"
+        }
+      },
+      "error": "hotkey 'SUPER;, x': modifier 'SUPER;' is not a name",
+      "control_error": null,
+      "warnings": []
+    },
+    {
+      "control": "dials",
+      "v2": true,
+      "slot": {
+        "cw": {
+          "type": "hotkey",
+          "keys": "F5",
+          "window": [
+            "a"
+          ]
+        }
+      },
+      "error": null,
+      "control_error": "cw: hotkey 'window' must be text",
+      "warnings": []
+    },
+    {
+      "control": "dials",
+      "v2": true,
+      "slot": {
+        "press": {
+          "type": "back"
+        },
+        "on": {
+          "ccw": {
+            "type": "hotkey",
+            "keys": "F5",
+            "window": ".."
+          }
+        }
+      },
+      "error": null,
+      "control_error": "on 'ccw': hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters",
+      "warnings": []
+    },
+    {
+      "control": "pedals",
+      "v2": false,
+      "slot": {
+        "press": {
+          "type": "hotkey",
+          "keys": "F5",
+          "window": "x"
+        }
+      },
+      "error": null,
+      "control_error": "press: hotkey 'window' needs version 2",
+      "warnings": []
+    },
+    {
+      "control": "strip",
+      "v2": true,
+      "slot": {
+        "on": {
+          "tap": {
+            "type": "hotkey",
+            "keys": "F5",
+            "window": 3
+          }
+        }
+      },
+      "error": null,
+      "control_error": "on 'tap': hotkey 'window' must be text",
+      "warnings": []
+    }
+  ]
+}

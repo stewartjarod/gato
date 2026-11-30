@@ -78,6 +78,10 @@ pub struct KeyCfg {
     /// v2: event overrides (`press`, `hold`, ...).
     #[serde(default)]
     pub on: BTreeMap<String, Action>,
+    /// The first hotkey `window` problem in this control's own actions (set by [`parse`]): it
+    /// makes the control an error (`!`), never the whole file (ruling F11).
+    #[serde(skip)]
+    pub window_error: Option<String>,
 }
 
 /// One dial (Plus / Plus XL).
@@ -99,6 +103,10 @@ pub struct DialCfg {
     /// v2: event overrides (`press`, `hold`, ...).
     #[serde(default)]
     pub on: BTreeMap<String, Action>,
+    /// The first hotkey `window` problem in this control's own actions (set by [`parse`]): it
+    /// makes the control an error (`!`), never the whole file (ruling F11).
+    #[serde(skip)]
+    pub window_error: Option<String>,
 }
 
 /// One touch-strip segment. Segment `i` belongs to dial `i`.
@@ -116,6 +124,10 @@ pub struct StripCfg {
     /// v2: event overrides (`press`, `hold`, ...).
     #[serde(default)]
     pub on: BTreeMap<String, Action>,
+    /// The first hotkey `window` problem in this control's own actions (set by [`parse`]): it
+    /// makes the control an error (`!`), never the whole file (ruling F11).
+    #[serde(skip)]
+    pub window_error: Option<String>,
 }
 
 /// One foot pedal.
@@ -133,6 +145,10 @@ pub struct PedalCfg {
     /// v2: event overrides (`press`, `hold`, ...).
     #[serde(default)]
     pub on: BTreeMap<String, Action>,
+    /// The first hotkey `window` problem in this control's own actions (set by [`parse`]): it
+    /// makes the control an error (`!`), never the whole file (ruling F11).
+    #[serde(skip)]
+    pub window_error: Option<String>,
 }
 
 /// What a control does. `to` for page is `N`, `"next"` or `"prev"`. `toggle`, `sequence`,
@@ -157,10 +173,14 @@ pub enum Action {
     },
     /// Send `keys` to the focused window, or with `window` to the window of that class focused
     /// most recently (a template of `{input.…}` values, checked once rendered).
+    /// `window_not_text`: `window` was there but not text (or null), so the action is refused
+    /// ([`check_action`]); it never falls back to the focused window.
     Hotkey {
         keys: String,
         #[serde(default)]
         window: Option<String>,
+        #[serde(skip)]
+        window_not_text: bool,
     },
     /// Run `then` when the `when` expression `if` is true, otherwise `else`.
     Toggle {
@@ -332,11 +352,30 @@ pub fn hotkey_warnings(v: &Value) -> Vec<String> {
         .collect()
 }
 
-/// [`hotkey_warnings`] for every hotkey anywhere in a deck.json or block.json document, each
+/// The warning for a `toggle` with both shapes: it is a classic toggle and `var` is ignored.
+const TOGGLE_STRAY_VAR: &str =
+    "toggle: 'var' next to 'if', 'then' and 'else' is ignored (a classic toggle)";
+
+/// Warnings for an action object (`v`, as written) about keys the daemon ignores: a hotkey's
+/// unknown keys ([`hotkey_warnings`]) and a classic toggle's stray `var`. Never errors.
+pub fn action_warnings(v: &Value) -> Vec<String> {
+    let mut out = hotkey_warnings(v);
+    if let Some(obj) = v.as_object() {
+        if obj.get("type").and_then(Value::as_str) == Some("toggle")
+            && obj.get("var").is_some_and(|v| !v.is_null())
+            && ["if", "then", "else"].iter().any(|k| obj.contains_key(*k))
+        {
+            out.push(TOGGLE_STRAY_VAR.into());
+        }
+    }
+    out
+}
+
+/// [`action_warnings`] for every action anywhere in a deck.json or block.json document, each
 /// prefixed with its JSON pointer (`/decks/S/pages/0/keys/3/action: …`).
-pub fn hotkey_warnings_in(doc: &Value) -> Vec<String> {
+pub fn action_warnings_in(doc: &Value) -> Vec<String> {
     fn walk(v: &Value, at: &str, out: &mut Vec<String>) {
-        for w in hotkey_warnings(v) {
+        for w in action_warnings(v) {
             out.push(format!("{at}: {w}"));
         }
         match v {
@@ -356,6 +395,56 @@ pub fn hotkey_warnings_in(doc: &Value) -> Vec<String> {
     }
     let mut out = Vec::new();
     walk(doc, "", &mut out);
+    out
+}
+
+/// Why a v1 deck ignores a key of an inline `source` (0.3.0 did; v2 refuses it).
+const V1_SOURCE_IGNORED: &[(&str, &str)] = &[
+    (
+        "per_control",
+        "live source: 'per_control' is ignored in version 1 (it only works in a block's program state)",
+    ),
+    (
+        "background",
+        "live source: 'background' is ignored in version 1 (it only works in a block's state)",
+    ),
+];
+
+/// Everything `gato check` and the editor warn about in a deck.json document, with JSON
+/// pointers: [`action_warnings_in`], then (version 1) inline-source keys 0.3.0 ignored.
+pub fn deck_warnings(doc: &Value) -> Vec<String> {
+    let mut out = action_warnings_in(doc);
+    if doc["version"].as_u64().is_some_and(|v| v >= 2) {
+        return out;
+    }
+    let Some(decks) = doc["decks"].as_object() else {
+        return out;
+    };
+    let esc = |k: &str| k.replace('~', "~0").replace('/', "~1");
+    for (serial, deck) in decks {
+        let Some(pages) = deck["pages"].as_array() else {
+            continue;
+        };
+        for (pi, page) in pages.iter().enumerate() {
+            let Some(keys) = page["keys"].as_object() else {
+                continue;
+            };
+            for (idx, key) in keys {
+                let Some(src) = key["source"].as_object() else {
+                    continue;
+                };
+                for (field, why) in V1_SOURCE_IGNORED {
+                    if src.get(*field).is_some_and(|v| !v.is_null()) {
+                        out.push(format!(
+                            "/decks/{}/pages/{pi}/keys/{}/source: {why}",
+                            esc(serial),
+                            esc(idx)
+                        ));
+                    }
+                }
+            }
+        }
+    }
     out
 }
 
@@ -517,8 +606,6 @@ fn check_http(h: &HttpAction, v2: bool, deck: bool) -> Result<(), String> {
 
 /// Why a `toggle` has neither shape.
 const TOGGLE_NEEDS: &str = "toggle needs 'if' with 'then' and 'else', or 'var'";
-/// Why a `toggle` has both shapes.
-const TOGGLE_BOTH: &str = "toggle takes 'if' with 'then' and 'else', or 'var' alone";
 
 impl<'de> Deserialize<'de> for Action {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Action, D::Error> {
@@ -541,12 +628,26 @@ fn hand_action(v: &Value) -> Option<Result<Action, String>> {
         Some("obs") => return Some(obs_action(obj)),
         Some("hotkey") => {
             // Unknown keys are ignored, as in 0.3.0 ([`hotkey_warnings`] reports them).
-            // `"window": null` counts as absent; the derived reader takes the rest.
+            // `"window": null` counts as absent; the derived reader takes the rest. A window
+            // that is not text is kept as refused (the control, not the file: ruling F11).
             if obj
                 .get("window")
                 .is_some_and(|w| !w.is_null() && !w.is_string())
             {
-                return Some(Err("hotkey 'window' must be text".into()));
+                let mut rest = obj.clone();
+                rest.remove("window");
+                return Some(
+                    Action::deserialize(Value::Object(rest))
+                        .map(|a| match a {
+                            Action::Hotkey { keys, .. } => Action::Hotkey {
+                                keys,
+                                window: None,
+                                window_not_text: true,
+                            },
+                            other => other,
+                        })
+                        .map_err(|e| e.to_string()),
+                );
             }
             return None;
         }
@@ -570,15 +671,15 @@ fn hand_action(v: &Value) -> Option<Result<Action, String>> {
                 by: by.clone(),
             }),
         },
-        // `"var": null` counts as absent (a classic toggle).
-        "toggle" if obj.get("var").is_some_and(|v| !v.is_null()) => {
-            if ["if", "then", "else"].iter().any(|k| obj.contains_key(*k)) {
-                Err(TOGGLE_BOTH.into())
-            } else {
-                var()
-                    .map(|var| Action::ToggleVar { var })
-                    .ok_or_else(|| "toggle 'var' must be text".into())
-            }
+        // `"var": null` counts as absent (a classic toggle), and so does a `var` next to
+        // `if`/`then`/`else` (ignored, with a warning: see [`action_warnings`]).
+        "toggle"
+            if obj.get("var").is_some_and(|v| !v.is_null())
+                && !["if", "then", "else"].iter().any(|k| obj.contains_key(*k)) =>
+        {
+            var()
+                .map(|var| Action::ToggleVar { var })
+                .ok_or_else(|| "toggle 'var' must be text".into())
         }
         "toggle" if !obj.contains_key("if") => Err(TOGGLE_NEEDS.into()),
         _ => return None,
@@ -612,8 +713,9 @@ fn default_every() -> u64 {
 
 /// Parse and validate a document. Errors name the field so the editor can show them.
 pub fn parse(text: &str) -> Result<DeckFile, String> {
-    let file: DeckFile = serde_json::from_str(text).map_err(|e| format!("deck.json: {e}"))?;
+    let mut file: DeckFile = serde_json::from_str(text).map_err(|e| format!("deck.json: {e}"))?;
     validate(&file)?;
+    mark_window_errors(&mut file);
     Ok(file)
 }
 
@@ -659,16 +761,17 @@ fn validate(file: &DeckFile) -> Result<(), String> {
                         .map_err(|e| format!("{}: {e}", here("key", idx)))?;
                 }
                 if let Some(a) = &key.action {
-                    check_action(a, v2).map_err(|e| format!("{}: {e}", here("key", idx)))?;
+                    check_deck_action(a, v2).map_err(|e| format!("{}: {e}", here("key", idx)))?;
                 }
                 if let Some(src) = &key.source {
-                    if src.per_control.is_some() {
+                    // A v1 deck ignores them, as 0.3.0 did ([`deck_warnings`] says so).
+                    if v2 && src.per_control.is_some() {
                         return Err(format!(
                             "{}: live source: 'per_control' only works in a block's program state",
                             here("key", idx)
                         ));
                     }
-                    if src.background.is_some() {
+                    if v2 && src.background.is_some() {
                         return Err(format!(
                             "{}: live source: 'background' only works in a block's state",
                             here("key", idx)
@@ -700,7 +803,7 @@ fn validate(file: &DeckFile) -> Result<(), String> {
                     .into_iter()
                     .flatten()
                 {
-                    check_action(a, v2).map_err(|e| format!("{}: {e}", here("dial", idx)))?;
+                    check_deck_action(a, v2).map_err(|e| format!("{}: {e}", here("dial", idx)))?;
                 }
             }
             for (idx, strip) in &page.strip {
@@ -725,7 +828,7 @@ fn validate(file: &DeckFile) -> Result<(), String> {
                 )
                 .map_err(|e| format!("{}: {e}", here("pedal", idx)))?;
                 for a in [&pedal.press, &pedal.release].into_iter().flatten() {
-                    check_action(a, v2).map_err(|e| format!("{}: {e}", here("pedal", idx)))?;
+                    check_deck_action(a, v2).map_err(|e| format!("{}: {e}", here("pedal", idx)))?;
                 }
             }
         }
@@ -815,29 +918,89 @@ fn check_block_use(
     }
     for (event, action) in on {
         kind.check_input(event)?;
-        check_action(action, v2).map_err(|e| format!("on '{event}': {e}"))?;
+        check_deck_action(action, v2).map_err(|e| format!("on '{event}': {e}"))?;
     }
     Ok(())
 }
 
-/// Check an action written in deck.json.
+/// Check an action written in deck.json: every problem, including a hotkey `window` one.
 pub(crate) fn check_action(action: &Action, v2: bool) -> Result<(), String> {
-    check_action_in(action, v2, 0, false, true)
+    check_action_in(action, v2, 0, false, true, false)
+}
+
+/// Check an action written in deck.json as part of the whole file: a hotkey `window` problem
+/// is left out, since it refuses only its control (see [`window_error`]).
+fn check_deck_action(action: &Action, v2: bool) -> Result<(), String> {
+    check_action_in(action, v2, 0, false, true, true)
 }
 
 /// Check an action written in a block.json `on` (always schema v2 rules).
 pub(crate) fn check_block_action(action: &Action) -> Result<(), String> {
-    check_action_in(action, true, 0, false, false)
+    check_action_in(action, true, 0, false, false, false)
+}
+
+/// The first hotkey `window` problem in a control's actions written in deck.json, as
+/// `<field>: <problem>` (`action`, `cw`, `on 'hold'`, …), once the file passed
+/// [`check_deck_action`]: the strict check can then only fail on a window.
+fn window_error<'a>(
+    fields: impl IntoIterator<Item = (String, &'a Action)>,
+    v2: bool,
+) -> Option<String> {
+    fields
+        .into_iter()
+        .find_map(|(field, a)| check_action(a, v2).err().map(|e| format!("{field}: {e}")))
+}
+
+/// Set every control's [`KeyCfg::window_error`] (and the other kinds') after [`validate`].
+fn mark_window_errors(file: &mut DeckFile) {
+    let v2 = file.version >= 2;
+    fn on(map: &BTreeMap<String, Action>) -> impl Iterator<Item = (String, &Action)> {
+        map.iter().map(|(e, a)| (format!("on '{e}'"), a))
+    }
+    fn named<'a>(
+        fields: &[(&str, &'a Option<Action>)],
+    ) -> impl Iterator<Item = (String, &'a Action)> {
+        fields
+            .iter()
+            .filter_map(|(n, a)| a.as_ref().map(|a| (n.to_string(), a)))
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+    for deck in file.decks.values_mut() {
+        for page in &mut deck.pages {
+            for k in page.keys.values_mut() {
+                k.window_error = window_error(named(&[("action", &k.action)]).chain(on(&k.on)), v2);
+            }
+            for d in page.dials.values_mut() {
+                let fields = [
+                    ("cw", &d.cw),
+                    ("ccw", &d.ccw),
+                    ("press", &d.press),
+                    ("release", &d.release),
+                ];
+                d.window_error = window_error(named(&fields).chain(on(&d.on)), v2);
+            }
+            for st in page.strip.values_mut() {
+                st.window_error = window_error(on(&st.on), v2);
+            }
+            for p in page.pedals.values_mut() {
+                let fields = [("press", &p.press), ("release", &p.release)];
+                p.window_error = window_error(named(&fields).chain(on(&p.on)), v2);
+            }
+        }
+    }
 }
 
 /// `seq_depth` counts the enclosing `sequence`s; `step` is true for a direct `sequence` step;
-/// `deck` is true for deck.json (an `http` url must then be literal).
+/// `deck` is true for deck.json (an `http` url must then be literal); `skip_window` leaves a
+/// hotkey's `window` unchecked ([`check_deck_action`]).
 fn check_action_in(
     action: &Action,
     v2: bool,
     seq_depth: usize,
     step: bool,
     deck: bool,
+    skip_window: bool,
 ) -> Result<(), String> {
     let needs_v2 = |name: &str| {
         if v2 {
@@ -877,9 +1040,16 @@ fn check_action_in(
                 Err(format!("gato method '{method}' must be a plain identifier"))
             }
         }
-        Action::Hotkey { keys, window } => {
+        Action::Hotkey {
+            keys,
+            window,
+            window_not_text,
+        } => {
+            if *window_not_text && !skip_window {
+                return Err("hotkey 'window' must be text".into());
+            }
             check_hotkey_keys(keys, v2)?;
-            let Some(window) = window else {
+            let Some(window) = window.as_ref().filter(|_| !skip_window) else {
                 return Ok(());
             };
             needs_v2_field("hotkey 'window'")?;
@@ -900,9 +1070,9 @@ fn check_action_in(
         Action::Toggle { r#if, then, r#else } => {
             needs_v2("toggle")?;
             crate::template::parse_expr(r#if).map_err(|e| format!("toggle 'if': {e}"))?;
-            check_action_in(then, v2, seq_depth, false, deck)
+            check_action_in(then, v2, seq_depth, false, deck, skip_window)
                 .map_err(|e| format!("toggle 'then': {e}"))?;
-            check_action_in(r#else, v2, seq_depth, false, deck)
+            check_action_in(r#else, v2, seq_depth, false, deck, skip_window)
                 .map_err(|e| format!("toggle 'else': {e}"))
         }
         Action::Sequence { steps } => {
@@ -911,7 +1081,7 @@ fn check_action_in(
                 return Err(format!("sequences nest at most {MAX_SEQUENCE_DEPTH} deep"));
             }
             for step in steps {
-                check_action_in(step, v2, seq_depth + 1, true, deck)?;
+                check_action_in(step, v2, seq_depth + 1, true, deck, skip_window)?;
             }
             if seq_depth == 0 {
                 let total = total_wait(action);
@@ -1177,6 +1347,7 @@ mod tests {
             Some(Action::Hotkey {
                 keys: "SUPER, Return".into(),
                 window: None,
+                window_not_text: false,
             })
         );
     }
@@ -1347,6 +1518,49 @@ mod tests {
                 .and_then(|a| check_action(&a, c["v2"].as_bool().unwrap()))
                 .err();
             assert_eq!(got.as_deref(), c["expect"].as_str(), "{}", c["action"]);
+            let warnings: Vec<String> = c
+                .get("warnings")
+                .map(|w| serde_json::from_value(w.clone()).unwrap())
+                .unwrap_or_default();
+            assert_eq!(action_warnings(&c["action"]), warnings, "{}", c["action"]);
+        }
+    }
+
+    /// Keys 0.3.0 ignored never refuse the whole deck.json (ruling F11), shared with
+    /// tests/deck.test.js (tests/fixtures/deck-v2/lenient-cases.json): v1 inline-source keys and
+    /// a toggle's stray `var` are warnings, and a hotkey `window` problem refuses that control.
+    #[test]
+    fn lenient_slots_match_the_shared_table() {
+        let table: Value = serde_json::from_str(&fixture("deck-v2/lenient-cases.json")).unwrap();
+        let store = crate::block::BlockStore::load(&crate::testutil::unit_tmp("lenient-blocks"));
+        for c in table["cases"].as_array().unwrap() {
+            let control = c["control"].as_str().unwrap();
+            let doc = serde_json::json!({
+                "version": if c["v2"].as_bool().unwrap() { 2 } else { 1 },
+                "decks": {"S": {"pages": [{control: {"3": c["slot"].clone()}}]}}
+            });
+            let what = c["slot"].to_string();
+            let warnings: Vec<String> = serde_json::from_value(c["warnings"].clone()).unwrap();
+            assert_eq!(deck_warnings(&doc), warnings, "{what}");
+            match (parse(&doc.to_string()), c["error"].as_str()) {
+                (Err(e), Some(want)) => assert!(e.contains(want), "{what}: {e}"),
+                (Err(e), None) => panic!("{what}: refused the file: {e}"),
+                (Ok(_), Some(want)) => panic!("{what}: loaded, expected {want}"),
+                (Ok(file), None) => {
+                    let kind = match control {
+                        "keys" => "key",
+                        "dials" => "dial",
+                        "strip" => "strip",
+                        _ => "pedal",
+                    };
+                    let controls = crate::controls::resolve_file(Some(&file), &store);
+                    let got = controls.resolved[&("S".to_string(), 0, kind, 3)]
+                        .as_ref()
+                        .err()
+                        .cloned();
+                    assert_eq!(got.as_deref(), c["control_error"].as_str(), "{what}");
+                }
+            }
         }
     }
 
@@ -1374,7 +1588,7 @@ mod tests {
         let doc = serde_json::json!({"version": 1, "decks": {"S": {"pages": [{"keys": {"3": {
             "action": {"type": "hotkey", "keys": "F5", "label": "x"}}}}]}}});
         assert_eq!(
-            hotkey_warnings_in(&doc),
+            action_warnings_in(&doc),
             ["/decks/S/pages/0/keys/3/action: hotkey: unknown key 'label' (ignored)"]
         );
         assert!(
@@ -1489,7 +1703,7 @@ mod tests {
 
     #[test]
     fn per_control_is_refused_on_inline_sources() {
-        for v in [1, 2] {
+        for v in [2] {
             let doc = format!(
                 r#"{{"version":{v},"decks":{{"S":{{"pages":[{{"keys":{{"0":{{"source":{{"run":"date","per_control":true}}}}}}}}]}}}}}}"#
             );
@@ -1503,7 +1717,7 @@ mod tests {
 
     #[test]
     fn background_is_refused_on_inline_sources() {
-        for v in [1, 2] {
+        for v in [2] {
             let doc = format!(
                 r#"{{"version":{v},"decks":{{"S":{{"pages":[{{"keys":{{"0":{{"source":{{"run":"date","background":true}}}}}}}}]}}}}}}"#
             );

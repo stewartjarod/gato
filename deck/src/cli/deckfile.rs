@@ -506,14 +506,18 @@ fn escape_action(a: &mut Value) -> usize {
 /// What the editor's `documentForSave` does to a v1 file it saves as v2: in v1 a command's
 /// `run`, a hotkey's `keys` and a live source's `run` are verbatim; in v2 `{` opens a
 /// placeholder, so every `{` becomes `{{`. Keys' `action` and `source`, dials' and pedals'
-/// `cw`/`ccw`/`press`/`release`. Returns how many strings changed.
+/// `cw`/`ccw`/`press`/`release`. A live source's `per_control` and `background`, which a v1
+/// file ignores and a v2 one refuses on an inline source, are dropped. Returns how many strings
+/// changed.
 pub fn escape_v1(doc: &mut Value) -> usize {
     let mut n = 0;
     for page in pages_mut(doc) {
         if let Some(keys) = page.get_mut("keys").and_then(Value::as_object_mut) {
             for k in keys.values_mut() {
                 n += k.get_mut("action").map_or(0, escape_action);
-                if let Some(src) = k.get_mut("source").filter(|s| s.is_object()) {
+                if let Some(src) = k.get_mut("source").and_then(Value::as_object_mut) {
+                    src.remove("per_control");
+                    src.remove("background");
                     n += src.get_mut("run").map_or(0, escape_str);
                 }
             }
@@ -762,7 +766,8 @@ mod tests {
     fn escape_v1_matches_the_editor() {
         let mut d = json!({"version": 1, "decks": {"S": {"pages": [{
             "keys": {"0": {"icon": "glyph:{", "action": {"type": "command", "run": "awk '{print $1}'"},
-                           "source": {"run": "echo {x}", "every": 5}},
+                           "source": {"run": "echo {x}", "every": 5, "per_control": true,
+                                      "background": null}},
                      "1": {"action": {"type": "hotkey", "keys": "SUPER, M"}}},
             "dials": {"0": {"cw": {"type": "command", "run": "echo {a}"}}},
             "strip": {"0": {"label": "{s}"}}
@@ -770,7 +775,11 @@ mod tests {
         assert_eq!(escape_v1(&mut d), 3);
         let p = &d["decks"]["S"]["pages"][0];
         assert_eq!(p["keys"]["0"]["action"]["run"], "awk '{{print $1}'");
-        assert_eq!(p["keys"]["0"]["source"]["run"], "echo {{x}");
+        assert_eq!(
+            p["keys"]["0"]["source"],
+            json!({"run": "echo {{x}", "every": 5}),
+            "keys a v1 file ignored are dropped"
+        );
         assert_eq!(p["keys"]["0"]["icon"], "glyph:{", "icons are not templates");
         assert_eq!(p["dials"]["0"]["cw"]["run"], "echo {{a}");
         assert_eq!(p["strip"]["0"]["label"], "{s}");

@@ -998,18 +998,49 @@ test("when expressions: same parse verdicts as the daemon (tests/fixtures/deck-v
 
 test("per_control is refused on inline sources, like the daemon", () => {
   assert.equal(D.sourceError({ run: "date", per_control: true }, true), "live source: 'per_control' only works in a block's program state")
-  assert.equal(D.sourceError({ run: "date", per_control: false }, false), "live source: 'per_control' only works in a block's program state")
+  assert.equal(D.sourceError({ run: "date", per_control: false }, false), null)
   assert.equal(D.sourceError({ run: "date" }, true), null)
 })
 
 test("background is refused on inline sources, like the daemon", () => {
   assert.equal(D.sourceError({ run: "date", background: true }, true), "live source: 'background' only works in a block's state")
-  assert.equal(D.sourceError({ run: "date", background: false }, false), "live source: 'background' only works in a block's state")
+  // A v1 deck ignores it (0.3.0 did), with a warning; null is absent, as in the daemon.
+  assert.equal(D.sourceError({ run: "date", background: false }, false), null)
+  assert.equal(D.sourceError({ run: "date", background: null, per_control: null }, true), null)
+})
+
+test("keys 0.3.0 ignored never refuse the deck: same verdicts as the daemon (tests/fixtures/deck-v2/lenient-cases.json)", () => {
+  const cases = readJson(path.join(V2, "lenient-cases.json")).cases
+  for (const c of cases) {
+    const what = JSON.stringify(c.slot)
+    const doc = { version: c.v2 ? 2 : 1, decks: { S: { pages: [{ [c.control]: { 3: c.slot } }] } } }
+    assert.deepEqual(D.documentWarnings(doc), c.warnings, what)
+    const errs = D.validateDocument(doc)
+    if (c.error === null) {
+      assert.deepEqual(errs, [], what)
+      assert.equal(D.slotWindowError(c.control, c.slot, c.v2), c.control_error, what)
+    } else {
+      assert.ok(errs.length && errs[0].includes(c.error), what + ": " + errs[0])
+    }
+  }
+  // The inspector shows a window problem on the action's row, and a v1 source key on the source row.
+  const bad = { action: { type: "hotkey", keys: "F5", window: 5 } }
+  assert.equal(D.rowWarning(bad, { id: "action", kind: "action" }, true), "hotkey 'window' must be text (this control shows ! until it is fixed)")
+  const v1src = { source: { run: "date", per_control: true } }
+  assert.equal(D.rowWarning(v1src, { id: "source", kind: "text" }, false), "live source: 'per_control' is ignored in version 1 (it only works in a block's program state)")
+  assert.equal(D.rowWarning(v1src, { id: "source", kind: "text" }, true), "")
+  // Saving a v1 deck as v2 drops the keys it ignored, so the saved file still validates.
+  const up = D.documentForSave({ S: { pages: [{ keys: { 0: { source: { run: "date", per_control: true, background: false } } } }] } }, 1)
+  assert.deepEqual(up.decks.S.pages[0].keys[0].source, { run: "date" })
+  assert.deepEqual(D.validateDocument(up), [])
 })
 
 test("variable actions: same verdicts as the daemon (tests/fixtures/deck-v2/action-cases.json)", () => {
   const cases = readJson(path.join(V2, "action-cases.json")).cases
-  for (const c of cases) assert.equal(D.actionError(c.action, c.v2), c.expect, JSON.stringify(c.action))
+  for (const c of cases) {
+    assert.equal(D.actionError(c.action, c.v2), c.expect, JSON.stringify(c.action))
+    assert.deepEqual(D.actionWarnings(c.action), c.warnings || [], JSON.stringify(c.action))
+  }
 })
 
 test("hotkey actions: same verdicts as the daemon (tests/fixtures/deck-v2/hotkey-cases.json)", () => {

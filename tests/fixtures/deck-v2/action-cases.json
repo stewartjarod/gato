@@ -1,5 +1,5 @@
 {
-  "about": "variable action verdicts shared by deck/src/config.rs (Action parsing + check_action) and DeckModel.js (actionError): expect null passes, otherwise the exact error",
+  "about": "variable action verdicts shared by deck/src/config.rs (Action parsing + check_action) and DeckModel.js (actionError): expect null passes, otherwise the exact error; 'warnings' (when present): what action_warnings / actionWarnings report",
   "cases": [
     {
       "action": {
@@ -173,7 +173,10 @@
         }
       },
       "v2": true,
-      "expect": "toggle takes 'if' with 'then' and 'else', or 'var' alone"
+      "expect": null,
+      "warnings": [
+        "toggle: 'var' next to 'if', 'then' and 'else' is ignored (a classic toggle)"
+      ]
     },
     {
       "action": {

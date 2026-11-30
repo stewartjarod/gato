@@ -568,3 +568,51 @@ fn check_warns_about_unknown_hotkey_keys_without_failing() {
         "{all}"
     );
 }
+
+/// Keys 0.3.0 ignored never refuse the whole deck.json (ruling F11): a v1 inline source's
+/// `per_control` is a warning (exit 0), and a hotkey whose `window` is not text makes that
+/// control, and only it, an error in `gato check`.
+#[test]
+fn check_flags_a_bad_window_on_its_control_and_warns_about_v1_source_keys() {
+    let home = fresh_tmp("c");
+    let deck = home.join("deck.json");
+    let blocks = home.join("blocks");
+    std::fs::create_dir_all(&blocks).unwrap();
+    let args = [
+        "check",
+        "--config",
+        deck.to_str().unwrap(),
+        "--blocks",
+        blocks.to_str().unwrap(),
+        "--json",
+    ];
+    let source = r#""0":{"label":"Date","source":{"run":"date","per_control":true}}"#;
+    std::fs::write(
+        &deck,
+        format!(r#"{{"version":1,"decks":{{"S":{{"pages":[{{"keys":{{{source}}}}}]}}}}}}"#),
+    )
+    .unwrap();
+    let (code, out, err) = gato(&home, &args);
+    assert_eq!(code, 0, "{out}{err}");
+    let all = json(&out)["checked"].to_string();
+    assert!(
+        all.contains(
+            "/decks/S/pages/0/keys/0/source: live source: 'per_control' is ignored in version 1"
+        ),
+        "{all}"
+    );
+
+    let bad = r#""3":{"label":"Mute","action":{"type":"hotkey","keys":"F5","window":5}}"#;
+    std::fs::write(
+        &deck,
+        format!(r#"{{"version":1,"decks":{{"S":{{"pages":[{{"keys":{{{source},{bad}}}}}]}}}}}}"#),
+    )
+    .unwrap();
+    let (code, out, err) = gato(&home, &args);
+    assert_ne!(code, 0, "{out}{err}");
+    let msg = json(&out)["error"]["message"].to_string();
+    assert_eq!(
+        msg, "\"deck S page 0 key:3: action: hotkey 'window' must be text\"",
+        "only the bad control: {out}"
+    );
+}

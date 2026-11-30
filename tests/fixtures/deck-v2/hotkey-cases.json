@@ -1,5 +1,5 @@
 {
-  "about": "hotkey action verdicts (the optional 'window' class; unknown keys are ignored with a warning, the 'warnings' list, from hotkey_warnings / hotkeyWarnings) shared by deck/src/config.rs (Action parsing + check_action) and DeckModel.js (actionError): expect null passes, otherwise the exact error",
+  "about": "hotkey action verdicts (the optional 'window' class; unknown keys are ignored with a warning, the 'warnings' list, from hotkey_warnings / hotkeyWarnings) shared by deck/src/config.rs (Action parsing + check_action) and DeckModel.js (actionError): expect null passes, otherwise the exact error. These are action verdicts; in a deck.json document a 'window' problem refuses only its control (see lenient-cases.json)",
   "cases": [
     {
       "action": {

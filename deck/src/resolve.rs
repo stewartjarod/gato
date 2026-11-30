@@ -283,7 +283,12 @@ fn check_block_actions(r: ResolvedControl) -> Resolved {
     Ok(r)
 }
 
+/// A control whose deck.json actions have a hotkey `window` problem
+/// ([`KeyCfg::window_error`]) is an error, whatever block it uses.
 pub fn resolve_key(k: &KeyCfg, store: &BlockStore) -> Resolved {
+    if let Some(e) = &k.window_error {
+        return Err(e.clone());
+    }
     let mut r = match &k.use_block {
         Some(name) => from_block(name, ControlKind::Key, &k.with, store)?,
         None => {
@@ -319,6 +324,9 @@ pub fn resolve_key(k: &KeyCfg, store: &BlockStore) -> Resolved {
 }
 
 pub fn resolve_dial(d: &DialCfg, store: &BlockStore) -> Resolved {
+    if let Some(e) = &d.window_error {
+        return Err(e.clone());
+    }
     let mut r = match &d.use_block {
         Some(name) => from_block(name, ControlKind::Dial, &d.with, store)?,
         None => {
@@ -337,6 +345,9 @@ pub fn resolve_dial(d: &DialCfg, store: &BlockStore) -> Resolved {
 }
 
 pub fn resolve_strip(s: &StripCfg, store: &BlockStore) -> Resolved {
+    if let Some(e) = &s.window_error {
+        return Err(e.clone());
+    }
     let mut r = match &s.use_block {
         Some(name) => from_block(name, ControlKind::Strip, &s.with, store)?,
         None => {
@@ -351,6 +362,9 @@ pub fn resolve_strip(s: &StripCfg, store: &BlockStore) -> Resolved {
 }
 
 pub fn resolve_pedal(p: &PedalCfg, store: &BlockStore) -> Resolved {
+    if let Some(e) = &p.window_error {
+        return Err(e.clone());
+    }
     let mut r = match &p.use_block {
         Some(name) => from_block(name, ControlKind::Pedal, &p.with, store)?,
         None => empty(),

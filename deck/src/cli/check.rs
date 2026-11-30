@@ -134,7 +134,7 @@ pub(crate) fn check_deck(path: &Path, blocks: &Path) -> Item {
             let p = super::show::unresolved(&file, &BlockStore::load(blocks));
             item.warnings = p.warnings;
             if let Ok(doc) = serde_json::from_str::<Value>(&text) {
-                item.warnings.extend(config::hotkey_warnings_in(&doc));
+                item.warnings.extend(config::deck_warnings(&doc));
             }
             item.error = (!p.errors.is_empty()).then(|| {
                 p.errors
@@ -186,7 +186,7 @@ fn check_block(store: &BlockStore, name: &str, dir: &Path) -> Item {
                 .and_then(|t| serde_json::from_str::<Value>(&t).ok());
             if let Some(doc) = doc {
                 item.warnings.extend(
-                    config::hotkey_warnings_in(&doc)
+                    config::action_warnings_in(&doc)
                         .into_iter()
                         .map(|w| format!("block.json{w}")),
                 );

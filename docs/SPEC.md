@@ -205,7 +205,8 @@ only when it saves. A v1 document is read as it always was: its inline fields be
 v2-only fields (`use`, `with`, `on`, page `apps`, the actions `toggle`, `sequence`, `wait`, `back` and `block`) are
 rejected in it with "needs version 2". A deck or page `name` holds at most 64 characters ("name is over 64 characters"
 otherwise). The file is at most 4 MiB. A schema error in `deck.json` itself rejects the whole file and the last good
-config stays in use. A missing block or a bad input does not: it disables that one control (see Blocks).
+config stays in use, except for keys 0.3.0 ignored, which never do: a v1 inline source's `per_control`/`background`
+and a toggle's stray `var` are warnings, and a hotkey `window` problem disables only its control. A missing block or a bad input does not: it disables that one control (see Blocks).
 
 *Inline controls* (a key with no `use`; the v1 shape) are read as they always were:
 - Action types: `command` (`{"type":"command","run":"…"}`), `page` (`{"type":"page","to":N|"next"|"prev"}`),
@@ -288,7 +289,9 @@ page of a connected deck, not only the shown one (no action fires off-page; a so
 At most 8 background sources per daemon, counted as distinct sources (a source shared by several controls counts once;
 `var` and `gato` are not sources); the first 8 in control order (deck serial, page, control kind, index) keep running, the
 rest run only while shown, with one log line each time that list changes. Background sources stop on deck disconnect and
-reload exactly like shown ones (a stream 5 s later). `background` on an inline `deck.json` source is a validation error.
+reload exactly like shown ones (a stream 5 s later). `background` on an inline source in a v2 `deck.json` is a validation error; a v1 file ignores it with a warning (`live
+source: 'background' is ignored in version 1 (it only works in a block's state)`), and saving the file as v2 (editor or
+`gato`) drops it.
 
 Rules a block author must know:
 - `program` without `shell` runs `run` as a program with `args` as argv and no shell. `run` is a bare name looked up on
@@ -301,7 +304,9 @@ Rules a block author must know:
   `program` source gets it only with `per_control: true`, which also adds it to the source's identity, so each control
   runs its own source; without the flag identical `(block, inputs)` controls keep sharing one source and no control id is
   set (a shared source has no single control). The serial keeps only `[A-Za-z0-9._-]` (others become `_`).
-  `per_control` on an inline `deck.json` source is a validation error.
+  `per_control` on an inline source in a v2 `deck.json` is a validation error; a v1 file ignores it with a warning
+  (`live source: 'per_control' is ignored in version 1 (it only works in a block's program state)`), and saving the file
+  as v2 drops it.
 - `poll` prints one JSON object (at most 64 KiB) and has a deadline of min(every, 20) s. `stream` keeps running and
   prints one JSON object per line (at most 16 KiB per line); it has no deadline and restarts when it ends or floods,
   after 1 s doubling to 5 min (reset after a 60 s run). Output over a cap, or that is not a JSON object, is an error
@@ -432,7 +437,9 @@ v1 inline key draws exactly as before.
   `if`/`then`/`else`): `{ "type": "toggle", "var": "<name>" }` flips a `true`/`false` variable (absent becomes `true`);
   `add`: `{ "type": "add", "var": "<name>", "by": <number> }` (absent starts from 0; a dial turn of N ticks adds N × `by`).
   `var` may use only `{input.*}` placeholders (no `{state.*}`); an input that is a secret, or that renders empty (missing, optional without a default, `""`), is refused rather than collapsing several controls into one variable such as `count.`; the result must be a variable name. A dial turn of N ticks flips a `toggle` with `var` once. A repeated
-  key in an action object is not an error (the last one counts). `{ "type": "toggle" }` with neither form is an error. See "Variables".
+  key in an action object is not an error (the last one counts). `{ "type": "toggle" }` with neither form is an error;
+  a `var` next to `if`/`then`/`else` is ignored (a classic toggle) with the warning `toggle: 'var' next to 'if', 'then'
+  and 'else' is ignored (a classic toggle)` in `gato check` and the editor. See "Variables".
 - `http`: `{ "type": "http", "method": "POST"|"PUT", "url": "<template>", "headers": { "<name>": "<template>" }, "body": <json>|"<text>" }`.
   Unknown keys are an error. `url`, header values and every string in `body` (not object keys) are templates of `{input.*}`
   only. `body` JSON is sent compact as `application/json`, text as `text/plain; charset=utf-8` (a `Content-Type` header
@@ -464,7 +471,10 @@ v1 inline key draws exactly as before.
   websocket (ws://) at <host>, port <port>" with the hosts.
 - `hotkey` with `window`: `{ "type": "hotkey", "keys": "CTRL SHIFT, M", "window": "<class>" }` sends the keys to a window
   of that class without focusing it. v2 only (`hotkey 'window' needs version 2`); a non-text value is `hotkey 'window'
-  must be text`. A `hotkey` object has only `type`, `keys` and `window`; any other key is ignored, as in 0.3.0
+  must be text`. In `deck.json` every `window` problem (those two, a placeholder, a bad class) refuses that control only:
+  it resolves to an error `<field>: <problem>` (`action: …`, `cw: …`, `on 'hold': …`; the `!` face, a `block-error`
+  event and a `gato check` error), the rest of the file loads, and nothing is ever sent to the focused window instead
+  (ruling F11; the editor shows it on the action row). A `hotkey` object has only `type`, `keys` and `window`; any other key is ignored, as in 0.3.0
   (deck.json and block.json, v1 and v2: it never refuses the file or the control). `gato check` (a warning, the exit
   code unchanged) and the editor (the action row's warning) report each one as `hotkey: unknown key '<k>' (ignored)`,
   or `hotkey: unknown key '<k>' (ignored — did you mean 'window'?)` when `<k>` is within edit distance 2 of `window`;

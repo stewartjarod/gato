@@ -252,6 +252,58 @@ function hotkeyWarnings(a) {
   })
 }
 
+// The warning for a toggle with both shapes: it is a classic toggle and `var` is ignored (TOGGLE_STRAY_VAR).
+var TOGGLE_STRAY_VAR = "toggle: 'var' next to 'if', 'then' and 'else' is ignored (a classic toggle)"
+
+// Warnings for an action about keys the daemon ignores (action_warnings in deck/src/config.rs): a hotkey's unknown
+// keys and a classic toggle's stray `var`.
+function actionWarnings(a) {
+  var out = hotkeyWarnings(a)
+  if (isObject(a) && a.type === "toggle" && a.var != null &&
+      (a.if !== undefined || a.then !== undefined || a.else !== undefined)) out.push(TOGGLE_STRAY_VAR)
+  return out
+}
+
+// Why a v1 deck ignores a key of an inline source (V1_SOURCE_IGNORED in deck/src/config.rs; v2 refuses it).
+var V1_SOURCE_IGNORED = [
+  ["per_control", "live source: 'per_control' is ignored in version 1 (it only works in a block's program state)"],
+  ["background", "live source: 'background' is ignored in version 1 (it only works in a block's state)"]
+]
+
+function sourceWarnings(src, v2) {
+  if (v2 === true || !isObject(src)) return []
+  return V1_SOURCE_IGNORED.filter(function (f) { return src[f[0]] != null }).map(function (f) { return f[1] })
+}
+
+// What gato check warns about in a deck.json document, with JSON pointers (deck_warnings in deck/src/config.rs):
+// every action's warnings, then (version 1) inline-source keys 0.3.0 ignored.
+function documentWarnings(doc) {
+  var out = []
+  var esc = function (k) { return String(k).split("~").join("~0").split("/").join("~1") }
+  var walk = function (v, at) {
+    actionWarnings(v).forEach(function (w) { out.push(at + ": " + w) })
+    if (Array.isArray(v)) v.forEach(function (c, i) { walk(c, at + "/" + i) })
+    else if (isObject(v)) Object.keys(v).forEach(function (k) { walk(v[k], at + "/" + esc(k)) })
+  }
+  walk(doc, "")
+  if (!isObject(doc) || (isInt(doc.version) && doc.version >= 2) || !isObject(doc.decks)) return out
+  Object.keys(doc.decks).forEach(function (serial) {
+    var deck = doc.decks[serial]
+    if (!isObject(deck) || !Array.isArray(deck.pages)) return
+    deck.pages.forEach(function (page, pi) {
+      if (!isObject(page) || !isObject(page.keys)) return
+      Object.keys(page.keys).forEach(function (idx) {
+        var key = page.keys[idx]
+        if (!isObject(key)) return
+        sourceWarnings(key.source, false).forEach(function (w) {
+          out.push("/decks/" + esc(serial) + "/pages/" + pi + "/keys/" + esc(idx) + "/source: " + w)
+        })
+      })
+    })
+  })
+  return out
+}
+
 // A hotkey's `window` in deck.json (check_action_in in deck/src/config.rs): written out, no placeholders
 // (a block's `window` may use {input.…} values, checked by the daemon); a literal must be a class.
 function hotkeyWindowError(w) {
@@ -555,7 +607,9 @@ function exprError(s) {
 // ---- actions
 
 // `v2` is true for schema v2 documents. `seqDepth` counts enclosing sequences; `step` marks a direct step.
-function actionErrorIn(a, v2, seqDepth, step) {
+// `skipWindow` leaves a hotkey's `window` unchecked: in deck.json a window problem refuses only its control
+// (slotWindowError), never the document (check_deck_action in deck/src/config.rs).
+function actionErrorIn(a, v2, seqDepth, step, skipWindow) {
   if (!isObject(a)) return "action must be an object"
   var needsV2 = function (name) { return v2 ? null : name + " action needs version 2" }
   var inner
@@ -579,15 +633,17 @@ function actionErrorIn(a, v2, seqDepth, step) {
   if (a.type === "hotkey") {
     // Unknown keys are ignored, as in 0.3.0 (hotkeyWarnings reports them).
     // `"window": null` counts as absent, as in the daemon.
-    if (a.window != null && typeof a.window !== "string") return "hotkey 'window' must be text"
+    if (a.window != null && typeof a.window !== "string" && !skipWindow) return "hotkey 'window' must be text"
     inner = hotkeyKeysError(a.keys, v2)
     if (inner) return inner
-    if (a.window == null) return null
+    if (a.window == null || skipWindow) return null
     if (!v2) return "hotkey 'window' needs version 2"
     return hotkeyWindowError(a.window)
   }
-  // `"var": null` counts as absent (a classic toggle), as in the daemon.
-  if (a.type === "set" || a.type === "add" || (a.type === "toggle" && a.var != null)) return varActionError(a, needsV2)
+  // `"var": null` counts as absent (a classic toggle), as in the daemon, and so does a `var` next to
+  // `if`/`then`/`else` (ignored, with a warning: actionWarnings).
+  var classic = a.if !== undefined || a.then !== undefined || a.else !== undefined
+  if (a.type === "set" || a.type === "add" || (a.type === "toggle" && a.var != null && !classic)) return varActionError(a, needsV2)
   if (a.type === "http") return httpActionError(a, v2)
   if (a.type === "obs") return obsActionError(a, v2)
   if (a.type === "toggle") {
@@ -596,9 +652,9 @@ function actionErrorIn(a, v2, seqDepth, step) {
     if (inner) return inner
     inner = exprError(a.if)
     if (inner) return "toggle 'if': " + inner
-    inner = actionErrorIn(a.then, v2, seqDepth, false)
+    inner = actionErrorIn(a.then, v2, seqDepth, false, skipWindow)
     if (inner) return "toggle 'then': " + inner
-    inner = actionErrorIn(a.else, v2, seqDepth, false)
+    inner = actionErrorIn(a.else, v2, seqDepth, false, skipWindow)
     return inner ? "toggle 'else': " + inner : null
   }
   if (a.type === "sequence") {
@@ -607,7 +663,7 @@ function actionErrorIn(a, v2, seqDepth, step) {
     if (!Array.isArray(a.steps)) return "sequence 'steps' must be a list"
     if (seqDepth + 1 > MAX_SEQUENCE_DEPTH) return "sequences nest at most " + MAX_SEQUENCE_DEPTH + " deep"
     for (var i = 0; i < a.steps.length; i++) {
-      inner = actionErrorIn(a.steps[i], v2, seqDepth + 1, true)
+      inner = actionErrorIn(a.steps[i], v2, seqDepth + 1, true, skipWindow)
       if (inner) return inner
     }
     if (seqDepth === 0) {
@@ -635,7 +691,6 @@ function actionErrorIn(a, v2, seqDepth, step) {
 function varActionError(a, needsV2) {
   var kind = a.type
   if (kind === "toggle") {
-    if (a.if !== undefined || a.then !== undefined || a.else !== undefined) return "toggle takes 'if' with 'then' and 'else', or 'var' alone"
     if (typeof a.var !== "string") return "toggle 'var' must be text"
   } else if (typeof a.var !== "string") {
     return kind + " needs a text 'var'"
@@ -978,7 +1033,34 @@ function totalWait(a) {
 // Validate one action (null/undefined means "no action"). `v2` defaults to false: schema v1 rules.
 function actionError(a, v2) {
   if (a === null || a === undefined) return null
-  return actionErrorIn(a, v2 === true, 0, false)
+  return actionErrorIn(a, v2 === true, 0, false, false)
+}
+
+// An action in deck.json as part of the document: a hotkey `window` problem is left out (check_deck_action).
+function deckActionError(a, v2) {
+  if (a === null || a === undefined) return null
+  return actionErrorIn(a, v2 === true, 0, false, true)
+}
+
+// The deck.json fields of a control ("keys", "dials", "strip", "pedals") that hold actions, in the daemon's order
+// (mark_window_errors in deck/src/config.rs): the named fields, then `on` by event name.
+function slotActions(control, value) {
+  var named = { keys: ["action"], dials: ["cw", "ccw", "press", "release"], strip: [], pedals: ["press", "release"] }[control] || []
+  var out = named.filter(function (f) { return value[f] != null }).map(function (f) { return [f, value[f]] })
+  if (isObject(value.on)) Object.keys(value.on).sort().forEach(function (e) { out.push(["on '" + e + "'", value.on[e]]) })
+  return out
+}
+
+// The first hotkey `window` problem in a control's own actions, as "<field>: <problem>" (null: none). It makes the
+// control an error (the daemon's ! face), never the document (ruling F11). Meant for a slot that validates.
+function slotWindowError(control, value, v2) {
+  if (!isObject(value)) return null
+  var fields = slotActions(control, value)
+  for (var i = 0; i < fields.length; i++) {
+    var strict = actionError(fields[i][1], v2 === true)
+    if (strict && !deckActionError(fields[i][1], v2 === true)) return fields[i][0] + ": " + strict
+  }
+  return null
 }
 
 // The `on` inputs each control fires, by deck.json map name (ControlKind::inputs in deck/src/block.rs).
@@ -1011,7 +1093,7 @@ function blockUseError(value, v2, control) {
       if (kind && kind.inputs.indexOf(events[i]) < 0) {
         return "on '" + events[i] + "' is not an input of a " + kind.word + " (use " + kind.inputs.join(", ") + ")"
       }
-      var e = actionErrorIn(value.on[events[i]], v2, 0, false)
+      var e = actionErrorIn(value.on[events[i]], v2, 0, false, true)
       if (e) return "on '" + events[i] + "': " + e
     }
   }
@@ -1045,8 +1127,9 @@ function iconError(s, v2, inBlock) {
 function sourceError(src, v2) {
   if (src === null || src === undefined) return null
   if (!isObject(src)) return "live source must be an object"
-  if (src.per_control !== undefined) return "live source: 'per_control' only works in a block's program state"
-  if (src.background !== undefined) return "live source: 'background' only works in a block's state"
+  // A v1 deck ignores them, as 0.3.0 did (sourceWarnings says so); null is absent, as in the daemon.
+  if (v2 === true && src.per_control != null) return "live source: 'per_control' only works in a block's program state"
+  if (v2 === true && src.background != null) return "live source: 'background' only works in a block's state"
   if (typeof src.run !== "string" || !src.run.trim()) return "live source has an empty 'run'"
   if (v2 === true) {
     var inner = shellLineError(src.run)
@@ -1061,7 +1144,7 @@ function slotErrors(control, value, where, v2) {
   var errs = []
   if (!isObject(value)) return [where + ": must be an object (delete the slot instead of null)"]
   var check = function (field, err) { if (err) errs.push(where + " " + field + ": " + err) }
-  var act = function (a) { return actionError(a, v2 === true) }
+  var act = function (a) { return deckActionError(a, v2 === true) }
   var blockErr = blockUseError(value, v2 === true, control)
   if (blockErr) errs.push(where + ": " + blockErr)
   if (control === "keys") {
@@ -1185,7 +1268,12 @@ function documentForSave(decks, fromVersion, handBack) {
         var k = page.keys[i]
         if (!isObject(k)) return
         escapeAction(k.action)
-        if (isObject(k.source)) k.source.run = escapeBraces(k.source.run)
+        if (isObject(k.source)) {
+          k.source.run = escapeBraces(k.source.run)
+          // Ignored in v1, refused on an inline source in v2 (escape_v1 in deck/src/cli/deckfile.rs).
+          delete k.source.per_control
+          delete k.source.background
+        }
       })
       ;["dials", "pedals"].forEach(function (control) {
         Object.keys(page[control] || {}).forEach(function (i) {
@@ -1755,11 +1843,21 @@ function keyRows(slot, blocks) {
   return rows.concat(overrides, info && info.ok ? blockRows(info.def) : [])
 }
 
-// Inline warning for a row of a slot ("" when fine): the Block row's own status, or an input that is required,
-// has no default and no value, or holds a value the daemon would refuse.
-function rowWarning(slot, row) {
+// Inline warning for a row of a slot ("" when fine): the Block row's own status; an action row's hotkey `window`
+// problem (the control shows !) and ignored keys; a v1 live source's ignored keys (`v2` false: the document is
+// version 1; omitted means 2); or an input that is required, has no default and no value, or holds a value the
+// daemon would refuse.
+function rowWarning(slot, row, v2) {
+  v2 = v2 !== false
   if (row.kind === "block") return row.warning || ""
-  if (row.kind === "action") return isObject(slot) ? hotkeyWarnings(slot[row.id]).join("; ") : ""
+  if (row.kind === "action") {
+    if (!isObject(slot)) return ""
+    var a = slot[row.id], parts = []
+    var strict = actionError(a, v2)
+    if (strict && !deckActionError(a, v2)) parts.push(strict + " (this control shows ! until it is fixed)")
+    return parts.concat(actionWarnings(a)).join("; ")
+  }
+  if (row.id === "source") return isObject(slot) ? sourceWarnings(slot.source, v2).join("; ") : ""
   if (row.kind !== "withText" && row.kind !== "withChoice") return ""
   var own = slot && isObject(slot.with) && slot.with.hasOwnProperty(row.input)
   if (!own) return row.spec.required && row.spec.default === undefined ? "required" : ""
@@ -2216,7 +2314,7 @@ if (typeof module !== "undefined" && module.exports) {
     MIN_SCHEMA_VERSION, DAEMON_UNIT, STREAMDECK_UI_STOP, DEFAULT_HAND_BACK, ACTION_TYPES, ACTION_TYPES_V2, STATE_KEYS, LAYOUTS,
     layout, kinds, layoutFor, inferKind, slotsFor, cursorMove,
     cloneJson, isInt, isHexColour, cycle,
-    hotkeyError, hotkeyWarnings, actionError, obsParamsError, exprError, commandError, shellLineError, documentForSave, iconError, sourceError, slotErrors, validateDocument, parseDocument, emptyDocument,
+    hotkeyError, hotkeyWarnings, actionWarnings, sourceWarnings, documentWarnings, slotWindowError, actionError, obsParamsError, exprError, commandError, shellLineError, documentForSave, iconError, sourceError, slotErrors, validateDocument, parseDocument, emptyDocument,
     emptyPage, emptyDeck, normalizeDeck,
     withDeck, removeDeck, setDeckField, pagesOf, slotValue, addPage, renamePage, deletePage, movePage,
     setSlot, deleteSlot, patchSlot, moveSlot, copySlot, pasteSlot,

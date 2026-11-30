@@ -10,6 +10,8 @@ Column {
   property string title: ""
   property string control: "keys"
   property var slot: ({})
+  // The document's schema version (warnings differ for a v1 deck.json).
+  property int version: 2
   property int rowIndex: -1
   property bool editing: false
   property string errorText: ""
@@ -45,7 +47,7 @@ Column {
       color: line.index === root.rowIndex ? Util.alpha(Color.accent, Style.selectedFillAlpha) : "transparent"
 
       readonly property string shown: Model.rowText(root.slot, line.modelData)
-      readonly property string warn: Model.rowWarning(root.slot, line.modelData)
+      readonly property string warn: Model.rowWarning(root.slot, line.modelData, root.version >= 2)
 
       Text {
         textFormat: Text.PlainText
@@ -106,7 +108,7 @@ Column {
     textFormat: Text.PlainText
     width: root.width
     visible: text !== ""
-    text: root.rowIndex >= 0 && root.rows[root.rowIndex] !== undefined ? Model.rowWarning(root.slot, root.rows[root.rowIndex]) : ""
+    text: root.rowIndex >= 0 && root.rows[root.rowIndex] !== undefined ? Model.rowWarning(root.slot, root.rows[root.rowIndex], root.version >= 2) : ""
     color: Color.urgent
     wrapMode: Text.WordWrap
     font.family: Style.font.family

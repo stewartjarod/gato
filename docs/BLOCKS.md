@@ -372,7 +372,8 @@ the daemon and keyed by name, so two keys reading `count.a` show the same number
 - Change them with actions (each `var` may use only `{input.*}` placeholders (no `{state.*}`); an input that is a secret, or that renders empty (missing, optional without a default, `""`), is refused rather than collapsing several controls into one variable such as `count.`):
   - `{ "type": "set", "var": "mode", "value": "work" }`: the value is `true`, `false`, a number or text of at most 256 bytes.
   - `{ "type": "toggle", "var": "muted" }`: flips `true`/`false`; an unset one becomes `true`. (A `toggle` with `if`, `then`
-    and `else` is the other toggle; one action cannot have both, and `{ "type": "toggle" }` alone is an error.) A dial turn
+    and `else` is the other toggle; a `var` next to them is ignored, with a warning in `gato check` and the editor, and
+    `{ "type": "toggle" }` alone is an error.) A dial turn
     of N ticks flips it once.
   - `{ "type": "add", "var": "count", "by": 1 }`: adds to a number; an unset one starts from 0. A dial turn of N ticks adds
     N × `by`.
@@ -440,7 +441,9 @@ to the focused window as before.
 - `window` is a window class as `hyprctl clients` shows it: letters, digits, `.`, `_` and `-`, not starting with `.` or
   `-`, no `..`, at most 128 characters. In a block it may use `{input.*}` values only (`"window": "{input.app}"`), and
   the rendered class is checked the same way. In `deck.json` it must be written out (`hotkey 'window' in deck.json must
-  be written out`) and needs version 2. A `hotkey` has only `type`, `keys` and `window`; any other key is ignored
+  be written out`) and needs version 2. Any problem with a `window` written in `deck.json` (not text, version 1, a
+  placeholder, a bad class) makes that control an error (`!`, and `gato check` names it), never the whole file, and never
+  sends to the focused window instead. A `hotkey` has only `type`, `keys` and `window`; any other key is ignored
   (as in 0.3.0, so old decks keep loading), and `gato check` and the editor warn about it: `hotkey: unknown key 'windw'
   (ignored — did you mean 'window'?)`, in `deck.json` and in blocks alike.
 - Right before sending, the daemon reads `hyprctl -j clients` (2 s, 1 MiB) and picks the window whose class matches
@@ -537,7 +540,8 @@ must survive layout edits.
   `"per_control": true` on its `program` state: each control then runs its own copy of the source with its `GATO_CONTROL`,
   while blocks without the flag keep sharing. Use it only when the source really differs per key (a timer); a monitor that
   reads the same thing for every key should stay shared. `per_control` is a block setting: a hand-written `source` in
-  `deck.json` that names it is an error.
+  a version 2 `deck.json` that names it is an error; a version 1 file ignores it (as 0.3.0 did) and `gato check` and the
+  editor warn about it. The editor drops it when it saves the file as version 2.
 
 Auto page switching is on the page, not the block: `"pages": [ { "name": "Browser", "apps": ["firefox"], "keys": {...} } ]`.
 
