@@ -283,7 +283,7 @@ test("plain stores: no watch, no compare-and-swap by default; the writer takes t
   const commands = STORE_QML.match(/(writer|casWriter)\.command = \[[\s\S]*?\]/g)
   assert.equal(commands.length, 2)
   for (const c of commands) {
-    assert.doesNotMatch(c, /JSON\.stringify|root\.data|_flushText|_writeText/, c)
+    assert.doesNotMatch(c, /JSON\.stringify|root\.doc|_flushText|_writeText/, c)
     assert.match(c, /GatoModel\.STORE_(CAS|WRITE)_SCRIPT/)
   }
   assert.match(STORE_QML, /writer\.command = \["sh", "-c", GatoModel\.STORE_WRITE_SCRIPT, "sh", root\.path, String\(w\.bytes\)\]/)
@@ -753,4 +753,41 @@ test("GatoStore loads every store through the snapshot; FileView only watches (I
   }
   // A plain write never runs before the first load (it would write defaults over the real file).
   assert.match(STORE_QML, /if \(!root\.loaded \|\| snapshot\.running\) \{\s*root\._pending = true\s*return\s*\}/)
+})
+
+// ---------------------------------------------------------------- Qt name clashes
+// A QML property named like one Item already has (GatoStore's `data`, DeckTab's `clip`) shadows it: qmllint 6.12.1
+// warns, and `data` is Item's default property, so the store's own Timer and Process children bound it twice.
+const ITEM_PROPERTIES = ["data", "resources", "children", "clip", "visible", "enabled", "opacity", "x", "y", "z",
+  "width", "height", "state", "states", "transitions", "parent", "focus", "anchors", "rotation", "scale", "smooth",
+  "antialiasing", "layer", "implicitWidth", "implicitHeight", "objectName", "activeFocus", "activeFocusOnTab",
+  "baselineOffset", "transform", "transformOrigin", "containmentMask", "childrenRect", "visibleChildren"]
+
+function qmlFiles() {
+  const root = path.join(__dirname, "..")
+  return fs.readdirSync(root).filter((f) => f.endsWith(".qml")).map((f) => [f, fs.readFileSync(path.join(root, f), "utf8")])
+}
+
+test("no QML property shadows an Item property", () => {
+  const decl = new RegExp("^\\s*(?:(?:readonly|default|required)\\s+)*property\\s+[\\w<>.]+\\s+(" +
+    ITEM_PROPERTIES.join("|") + ")\\b", "gm")
+  const files = qmlFiles()
+  assert.ok(files.length > 20)
+  for (const [f, src] of files) {
+    const hits = [...src.matchAll(decl)].map((m) => m[1])
+    assert.deepEqual(hits, [], f + " declares " + hits.join(", "))
+  }
+})
+
+test("GatoStore keeps its document in `doc`; no owner reads a store's `data`", () => {
+  assert.match(STORE_QML, /^  property var doc: \(\{\}\)$/m)
+  assert.doesNotMatch(STORE_QML, /root\.data\b/)
+  let owners = 0
+  for (const [f, src] of qmlFiles()) {
+    for (const m of src.matchAll(/GatoStore \{\s*id: (\w+)/g)) {
+      owners++
+      assert.doesNotMatch(src, new RegExp("\\b" + m[1] + "\\.data\\b"), f + ": " + m[1] + ".data")
+    }
+  }
+  assert.ok(owners >= 5, "found " + owners + " GatoStore owners")
 })

@@ -23,7 +23,7 @@ Item {
   property int fieldRow: -1          // -1: moving over the picture; otherwise the inspector row
   property bool editing: false       // a text row is open
   property var grab: null            // { src: { page, control, index }, copy } while moving a slot
-  property var clip: null
+  property var clipboardSlot: null
   property bool pageEditing: false
   property bool appsEditing: false
   property bool armDelete: false
@@ -154,11 +154,11 @@ Item {
       root.fieldRow = -1
       root.armDelete = false
     } else if (t === "y") {
-      root.clip = Model.copySlot(root.saved, root.selSerial, root.selPage, root.cursor.control, root.cursor.index)
-      root.note = root.clip ? "Copied" : "Nothing to copy here"
+      root.clipboardSlot = Model.copySlot(root.saved, root.selSerial, root.selPage, root.cursor.control, root.cursor.index)
+      root.note = root.clipboardSlot ? "Copied" : "Nothing to copy here"
     } else if (t === "p") {
-      if (!root.clip) root.note = "Copy a slot first (y)"
-      else root.commitDecks(Model.pasteSlot(root.saved, root.selSerial, root.selPage, root.cursor.control, root.cursor.index, root.clip))
+      if (!root.clipboardSlot) root.note = "Copy a slot first (y)"
+      else root.commitDecks(Model.pasteSlot(root.saved, root.selSerial, root.selPage, root.cursor.control, root.cursor.index, root.clipboardSlot))
     } else if (t === "m") {
       root.grabSlot(false)
     } else if (t === "c") {
