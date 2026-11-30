@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "name": "lights-dial",
+  "description": "Key Light brightness dial: turn for brighter or dimmer, press toggles all lights.",
+  "controls": [
+    "dial"
+  ],
+  "state": {
+    "use": "gato",
+    "key": "lights.brightness"
+  },
+  "render": {
+    "title": "Lights",
+    "value": "{state.value|round}%",
+    "progress": "{state.value}",
+    "color": "accent"
+  },
+  "on": {
+    "press": {
+      "type": "gato",
+      "method": "lightsToggle"
+    },
+    "cw": {
+      "type": "gato",
+      "method": "lightsBrighter"
+    },
+    "ccw": {
+      "type": "gato",
+      "method": "lightsDimmer"
+    }
+  },
+  "tags": [
+    "elgato",
+    "key-light",
+    "lights",
+    "brightness",
+    "dial",
+    "gato"
+  ]
+}

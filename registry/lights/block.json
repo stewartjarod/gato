@@ -1,0 +1,109 @@
+{
+  "schema": 1,
+  "name": "lights",
+  "description": "Key Lights on or off; lit when any light is on. Press toggles all lights, or pick another action.",
+  "controls": [
+    "key"
+  ],
+  "inputs": {
+    "action": {
+      "type": "enum",
+      "values": [
+        "toggle",
+        "on",
+        "off",
+        "brighter",
+        "dimmer",
+        "warmer",
+        "cooler"
+      ],
+      "default": "toggle",
+      "description": "what a press does to all lights"
+    }
+  },
+  "state": {
+    "use": "gato",
+    "key": "lights.on"
+  },
+  "render": {
+    "title": "Lights",
+    "value": {
+      "when": [
+        {
+          "if": "state.value",
+          "then": "On"
+        }
+      ],
+      "else": "Off"
+    },
+    "color": {
+      "when": [
+        {
+          "if": "state.value",
+          "then": "accent"
+        }
+      ],
+      "else": "muted"
+    }
+  },
+  "on": {
+    "press": {
+      "type": "toggle",
+      "if": "input.action == 'on'",
+      "then": {
+        "type": "gato",
+        "method": "lightsOn"
+      },
+      "else": {
+        "type": "toggle",
+        "if": "input.action == 'off'",
+        "then": {
+          "type": "gato",
+          "method": "lightsOff"
+        },
+        "else": {
+          "type": "toggle",
+          "if": "input.action == 'brighter'",
+          "then": {
+            "type": "gato",
+            "method": "lightsBrighter"
+          },
+          "else": {
+            "type": "toggle",
+            "if": "input.action == 'dimmer'",
+            "then": {
+              "type": "gato",
+              "method": "lightsDimmer"
+            },
+            "else": {
+              "type": "toggle",
+              "if": "input.action == 'warmer'",
+              "then": {
+                "type": "gato",
+                "method": "lightsWarmer"
+              },
+              "else": {
+                "type": "toggle",
+                "if": "input.action == 'cooler'",
+                "then": {
+                  "type": "gato",
+                  "method": "lightsCooler"
+                },
+                "else": {
+                  "type": "gato",
+                  "method": "lightsToggle"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    "elgato",
+    "key-light",
+    "lights",
+    "gato"
+  ]
+}

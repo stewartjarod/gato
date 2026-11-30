@@ -1,0 +1,204 @@
+{
+  "schema": 1,
+  "name": "prompter",
+  "description": "Elgato Prompter control: start the teleprompter, play or pause, faster, slower, stop, mirror or flip. A dial speeds it up and down.",
+  "controls": [
+    "key",
+    "dial"
+  ],
+  "inputs": {
+    "action": {
+      "type": "enum",
+      "values": [
+        "teleprompter",
+        "play-pause",
+        "faster",
+        "slower",
+        "stop",
+        "mirror",
+        "flip",
+        "next-chapter",
+        "previous-chapter"
+      ],
+      "default": "play-pause",
+      "description": "what a press does"
+    }
+  },
+  "state": {
+    "use": "gato",
+    "key": "prompter.playing"
+  },
+  "render": {
+    "title": {
+      "when": [
+        {
+          "if": "input.action == 'play-pause'",
+          "then": "Prompt"
+        },
+        {
+          "if": "input.action == 'teleprompter'",
+          "then": "Script"
+        },
+        {
+          "if": "input.action == 'faster'",
+          "then": "Faster"
+        },
+        {
+          "if": "input.action == 'slower'",
+          "then": "Slower"
+        },
+        {
+          "if": "input.action == 'stop'",
+          "then": "Stop"
+        },
+        {
+          "if": "input.action == 'mirror'",
+          "then": "Mirror"
+        },
+        {
+          "if": "input.action == 'flip'",
+          "then": "Flip"
+        },
+        {
+          "if": "input.action == 'next-chapter'",
+          "then": "Next"
+        }
+      ],
+      "else": "Prev"
+    },
+    "icon": {
+      "when": [
+        {
+          "if": "input.action == 'play-pause' and state.value",
+          "then": "glyph:󰏤"
+        },
+        {
+          "if": "input.action == 'play-pause'",
+          "then": "glyph:󰐊"
+        },
+        {
+          "if": "input.action == 'teleprompter'",
+          "then": "glyph:󰈙"
+        },
+        {
+          "if": "input.action == 'faster'",
+          "then": "glyph:󰓅"
+        },
+        {
+          "if": "input.action == 'slower'",
+          "then": "glyph:󰾆"
+        },
+        {
+          "if": "input.action == 'stop'",
+          "then": "glyph:󰓛"
+        },
+        {
+          "if": "input.action == 'mirror'",
+          "then": "glyph:󰍹"
+        },
+        {
+          "if": "input.action == 'flip'",
+          "then": "glyph:󰓦"
+        },
+        {
+          "if": "input.action == 'next-chapter'",
+          "then": "glyph:󰒭"
+        }
+      ],
+      "else": "glyph:󰒮"
+    },
+    "color": {
+      "when": [
+        {
+          "if": "state.value",
+          "then": "accent"
+        }
+      ],
+      "else": "muted"
+    }
+  },
+  "on": {
+    "press": {
+      "type": "toggle",
+      "if": "input.action == 'teleprompter'",
+      "then": {
+        "type": "gato",
+        "method": "prompterTeleprompter"
+      },
+      "else": {
+        "type": "toggle",
+        "if": "input.action == 'faster'",
+        "then": {
+          "type": "gato",
+          "method": "prompterFaster"
+        },
+        "else": {
+          "type": "toggle",
+          "if": "input.action == 'slower'",
+          "then": {
+            "type": "gato",
+            "method": "prompterSlower"
+          },
+          "else": {
+            "type": "toggle",
+            "if": "input.action == 'stop'",
+            "then": {
+              "type": "gato",
+              "method": "prompterStop"
+            },
+            "else": {
+              "type": "toggle",
+              "if": "input.action == 'mirror'",
+              "then": {
+                "type": "gato",
+                "method": "prompterMirror"
+              },
+              "else": {
+                "type": "toggle",
+                "if": "input.action == 'flip'",
+                "then": {
+                  "type": "gato",
+                  "method": "prompterFlip"
+                },
+                "else": {
+                  "type": "toggle",
+                  "if": "input.action == 'next-chapter'",
+                  "then": {
+                    "type": "gato",
+                    "method": "prompterNextChapter"
+                  },
+                  "else": {
+                    "type": "toggle",
+                    "if": "input.action == 'previous-chapter'",
+                    "then": {
+                      "type": "gato",
+                      "method": "prompterPrevChapter"
+                    },
+                    "else": {
+                      "type": "gato",
+                      "method": "prompterPlayPause"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "cw": {
+      "type": "gato",
+      "method": "prompterFaster"
+    },
+    "ccw": {
+      "type": "gato",
+      "method": "prompterSlower"
+    }
+  },
+  "tags": [
+    "elgato",
+    "prompter",
+    "teleprompter",
+    "gato"
+  ]
+}

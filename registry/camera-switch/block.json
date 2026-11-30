@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "name": "camera-switch",
+  "description": "The Facecam off switch; press toggles the camera (switching asks for your password). Can show in-use instead.",
+  "controls": [
+    "key"
+  ],
+  "inputs": {
+    "show": {
+      "type": "enum",
+      "values": [
+        "camera.off",
+        "camera.inUse"
+      ],
+      "default": "camera.off",
+      "description": "camera.off shows the switch (lit when the camera is on); camera.inUse goes urgent while an app holds the camera"
+    }
+  },
+  "state": {
+    "use": "gato",
+    "key": "{input.show}"
+  },
+  "render": {
+    "title": "Camera",
+    "value": {
+      "when": [
+        {
+          "if": "input.show == 'camera.inUse' and state.value",
+          "then": "In use"
+        },
+        {
+          "if": "input.show == 'camera.inUse'",
+          "then": "Idle"
+        },
+        {
+          "if": "state.value",
+          "then": "Off"
+        }
+      ],
+      "else": "On"
+    },
+    "color": {
+      "when": [
+        {
+          "if": "input.show == 'camera.inUse' and state.value",
+          "then": "urgent"
+        },
+        {
+          "if": "input.show == 'camera.off' and state.value",
+          "then": "muted"
+        },
+        {
+          "if": "input.show == 'camera.off'",
+          "then": "accent"
+        }
+      ],
+      "else": "muted"
+    }
+  },
+  "on": {
+    "press": {
+      "type": "gato",
+      "method": "cameraToggle"
+    }
+  },
+  "tags": [
+    "elgato",
+    "facecam",
+    "camera",
+    "privacy",
+    "gato"
+  ]
+}

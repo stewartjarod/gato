@@ -34,6 +34,32 @@
       ]
     },
     {
+      "name": "camera-switch",
+      "description": "The Facecam off switch; press toggles the camera (switching asks for your password). Can show in-use instead.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "elgato",
+        "facecam",
+        "camera",
+        "privacy",
+        "gato"
+      ],
+      "behaviors": [
+        "gato"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "0814b5011613f747ddbc5705c4eed73ccddc1d3e2c6683508261ea7f1338ac1f"
+        }
+      ]
+    },
+    {
       "name": "clock",
       "description": "The local time, and the date as a caption.",
       "controls": [
@@ -121,6 +147,58 @@
         {
           "path": "launch.sh",
           "sha256": "5d426ed74e8c300b9baa9340cf6605b5aa8e7b00262a65ed4b97b43857da2e8a"
+        }
+      ]
+    },
+    {
+      "name": "lights",
+      "description": "Key Lights on or off; lit when any light is on. Press toggles all lights, or pick another action.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "elgato",
+        "key-light",
+        "lights",
+        "gato"
+      ],
+      "behaviors": [
+        "gato"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "689d01cfe2a480eca3640d92f0d0084b4c5e6a4c781d55a255433d545da34622"
+        }
+      ]
+    },
+    {
+      "name": "lights-dial",
+      "description": "Key Light brightness dial: turn for brighter or dimmer, press toggles all lights.",
+      "controls": [
+        "dial"
+      ],
+      "tags": [
+        "elgato",
+        "key-light",
+        "lights",
+        "brightness",
+        "dial",
+        "gato"
+      ],
+      "behaviors": [
+        "gato"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "e84814d65b96b98b81ad4ee37fb16a971e79c73f9ec9490bc6a630ce453b2f14"
         }
       ]
     },
@@ -238,6 +316,32 @@
         {
           "path": "open.sh",
           "sha256": "9d35eeaab60c67e45ff8a12def87999e78f0d8543ea0d1f6491835c132d19ad6"
+        }
+      ]
+    },
+    {
+      "name": "prompter",
+      "description": "Elgato Prompter control: start the teleprompter, play or pause, faster, slower, stop, mirror or flip. A dial speeds it up and down.",
+      "controls": [
+        "key",
+        "dial"
+      ],
+      "tags": [
+        "elgato",
+        "prompter",
+        "teleprompter",
+        "gato"
+      ],
+      "behaviors": [
+        "gato"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "cc874ce05ddd67b581b6f52bcc552a6450f9f5aeb4f4e2f958470817ebc5e275"
         }
       ]
     },
