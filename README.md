@@ -1,5 +1,7 @@
 # Gato
 
+![Gato: a Stream Deck with clock, volume, mic, music and CI keys next to the Gato panel](preview.png)
+
 One control center for Elgato gear on Omarchy: **Key Lights**, any **V4L2 camera** (Facecam included),
 the **Elgato Prompter**, and every **Stream Deck** model the `elgato-streamdeck` crate supports (Original,
 Mini, XL, Mk2, Neo, Plus, Plus XL, Pedal and the module variants).
