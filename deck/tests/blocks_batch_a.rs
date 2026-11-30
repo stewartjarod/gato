@@ -461,15 +461,12 @@ fn sound_plays_only_files_in_scope_and_hold_stops_it() {
     );
     assert!(!pf.exists());
     for _ in 0..50 {
-        if !Path::new(&format!("/proc/{pid}")).exists() {
+        if !running(pid) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    assert!(
-        !Path::new(&format!("/proc/{pid}")).exists(),
-        "stop kills the player"
-    );
+    assert!(!running(pid), "stop kills the player");
     // A stale pid file naming some other process is never signalled.
     let mut other = Command::new("sleep").arg("30").spawn().unwrap();
     std::fs::write(&pf, other.id().to_string()).unwrap();
@@ -660,5 +657,17 @@ fn sound_needs_a_runtime_dir_and_never_follows_a_pid_file_symlink() {
     // Clean up the two players that are still running.
     for pid in [first, second] {
         let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
+}
+
+/// Whether `pid` is a live process. A killed child that nobody reaps stays in /proc as a zombie
+/// (state `Z`), which is what happens in a CI container whose PID 1 does not reap orphans.
+fn running(pid: u32) -> bool {
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat
+            .rsplit_once(") ")
+            .map(|(_, rest)| !rest.starts_with('Z'))
+            .unwrap_or(true),
+        Err(_) => false,
     }
 }
