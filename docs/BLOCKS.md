@@ -483,7 +483,8 @@ to the focused window as before.
   request per press (a dial turn of several ticks still sends one), and at most one in flight per control: a press while
   the last request is still waiting sends nothing (one log line). A status outside 200-299, a timeout or a refused host
   shows the key's error face for 1.5 s and logs one line with the host and the status or reason (never the path, query,
-  headers or body). A config reload clears any error face. Inside a `sequence` it runs in step order and shares the press's request
+  headers or body). A config reload clears any error face and frees the slot (a request
+  still in flight then ends without showing one). Inside a `sequence` it runs in step order and shares the press's request
   slot with the sequence's other `http`, `obs` and window `hotkey` steps, all of which are sent (see "A hotkey sent to a window").
 - In `deck.json` (a key's `action`, a dial's `cw`, an `on` entry) the `url` must be written out in full, without
   placeholders, and it is checked at load like a request (scheme, host, port, plain `http` only to your network; the

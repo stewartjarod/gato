@@ -453,8 +453,9 @@ pub fn run_live(run: &str, every: u64) -> LiveOutcome {
 }
 
 /// A page move or variable change a sequence step asks the daemon to make (in step order), or
-/// the end of an `http` or `obs` request (a failed one shows its control's error face for a
-/// moment).
+/// the end of an action's requests (`http`, `obs`, window hotkey): `claim` is the claim they
+/// held, so an end that arrives after the claim was dropped (a config reload) or taken again
+/// by a later press is ignored. A failed one shows its control's error face for a moment.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Nav {
     To(PageTarget),
@@ -462,6 +463,7 @@ pub enum Nav {
     Var(crate::vars::VarOp),
     RequestDone {
         control: crate::controls::ControlId,
+        claim: u64,
         failed: bool,
     },
 }
@@ -472,6 +474,8 @@ pub enum Nav {
 pub struct HttpStep {
     pub request: crate::sources::http::HttpRequest,
     pub control: crate::controls::ControlId,
+    /// The control's request claim this step holds (shared by the action's request steps).
+    pub claim: u64,
     pub report: bool,
 }
 
@@ -485,6 +489,7 @@ pub struct WindowKeyStep {
     pub times: u8,
     pub path: std::ffi::OsString,
     pub control: crate::controls::ControlId,
+    pub claim: u64,
     pub report: bool,
 }
 
@@ -498,6 +503,7 @@ pub struct ObsStep {
     pub pool: std::sync::Arc<crate::obs::Pool>,
     pub resolver: crate::lan::Resolver,
     pub control: crate::controls::ControlId,
+    pub claim: u64,
     pub report: bool,
 }
 
@@ -532,23 +538,22 @@ pub enum Step {
 }
 
 impl Step {
-    /// The control whose request claim a request step (`http`, `obs`, window hotkey) holds.
-    pub fn request_control(&self) -> Option<&crate::controls::ControlId> {
+    /// A request step (`http`, `obs`, window hotkey): the control and the claim it holds.
+    pub fn request_claim(&self) -> Option<(&crate::controls::ControlId, u64)> {
         match self {
-            Step::Http(h) => Some(&h.control),
-            Step::Obs(o) => Some(&o.control),
-            Step::WindowKey(w) => Some(&w.control),
+            Step::Http(h) => Some((&h.control, h.claim)),
+            Step::Obs(o) => Some((&o.control, o.claim)),
+            Step::WindowKey(w) => Some((&w.control, w.claim)),
             _ => None,
         }
     }
 
-    /// A request step (`http`, `obs`, window hotkey): the control whose claim it holds and
-    /// whether it reports the end of the action's requests.
-    pub fn request_claim(&mut self) -> Option<(&crate::controls::ControlId, &mut bool)> {
+    /// Whether a request step reports the end of the action's requests (`None`: not one).
+    pub fn request_report(&mut self) -> Option<&mut bool> {
         match self {
-            Step::Http(h) => Some((&h.control, &mut h.report)),
-            Step::Obs(o) => Some((&o.control, &mut o.report)),
-            Step::WindowKey(w) => Some((&w.control, &mut w.report)),
+            Step::Http(h) => Some(&mut h.report),
+            Step::Obs(o) => Some(&mut o.report),
+            Step::WindowKey(w) => Some(&mut w.report),
             _ => None,
         }
     }
@@ -558,11 +563,14 @@ impl Step {
 /// as failed, which releases its claim at once instead of when it expires.
 fn release_unrun(rest: impl IntoIterator<Item = Step>, nav: &impl Fn(Nav)) {
     for mut step in rest {
-        if let Some((control, true)) = step.request_claim().map(|(c, r)| (c.clone(), *r)) {
-            nav(Nav::RequestDone {
-                control,
-                failed: true,
-            });
+        if step.request_report().is_some_and(|r| *r) {
+            if let Some((control, claim)) = step.request_claim() {
+                nav(Nav::RequestDone {
+                    control: control.clone(),
+                    claim,
+                    failed: true,
+                });
+            }
         }
     }
 }
@@ -634,6 +642,7 @@ fn run_http(
     if step.report {
         nav(Nav::RequestDone {
             control: step.control,
+            claim: step.claim,
             failed: *failed,
         });
     }
@@ -671,6 +680,7 @@ fn run_obs(
     if step.report {
         nav(Nav::RequestDone {
             control: step.control,
+            claim: step.claim,
             failed: *failed,
         });
     }
@@ -687,6 +697,7 @@ fn run_window_key(step: WindowKeyStep, deadline: Instant, failed: &mut bool, nav
     if step.report {
         nav(Nav::RequestDone {
             control: step.control,
+            claim: step.claim,
             failed: *failed,
         });
     }
@@ -1068,6 +1079,7 @@ mod tests {
             times,
             path,
             control: ("S".into(), 0, "key", 3),
+            claim: 7,
             report: true,
         }))
     }
@@ -1099,6 +1111,7 @@ mod tests {
             done,
             vec![Nav::RequestDone {
                 control: ("S".into(), 0, "key", 3),
+                claim: 7,
                 failed: false
             }]
         );
@@ -1183,6 +1196,7 @@ mod tests {
             got.into_inner().unwrap(),
             vec![Nav::RequestDone {
                 control: ("S".into(), 0, "key", 3),
+                claim: 7,
                 failed: true
             }]
         );

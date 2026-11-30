@@ -246,6 +246,7 @@ pub fn spawn(opts: Options) -> io::Result<Handle> {
         var_error: None,
         key_errors: HashMap::new(),
         http_busy: HashMap::new(),
+        next_claim: 1,
         http_busy_logged: HashSet::new(),
         background_over: BTreeSet::new(),
         redraw_due: BTreeSet::new(),
@@ -472,9 +473,11 @@ struct Daemon {
     var_error: Option<String>,
     /// Keys showing their error face (a failed `http` request) until the given time.
     key_errors: HashMap<ControlId, Instant>,
-    /// Controls with an `http` request in flight, until done (or this safety expiry, in case a
-    /// sequence was cut before reaching its step); a press meanwhile sends nothing.
-    http_busy: HashMap<ControlId, Instant>,
+    /// Controls with requests (`http`, `obs`, window hotkey) in flight: the claim's number and
+    /// a safety expiry. A press meanwhile sends nothing; a reload clears them all.
+    http_busy: HashMap<ControlId, (u64, Instant)>,
+    /// The number the next claim gets.
+    next_claim: u64,
     /// Controls whose dropped press was logged since their request began (one line each).
     http_busy_logged: HashSet<ControlId>,
     /// Background sources over the cap, logged once each time the list changes.
@@ -649,7 +652,16 @@ impl Daemon {
                 Nav::To(target) => self.change_page(&serial, target),
                 Nav::Back => self.go_back(&serial),
                 Nav::Var(op) => self.key_var(&serial, &op),
-                Nav::RequestDone { control, failed } => {
+                Nav::RequestDone {
+                    control,
+                    claim,
+                    failed,
+                } => {
+                    // Only the end of the claim the control holds now: a request sent before a
+                    // reload (or under an expired claim) changes nothing.
+                    if self.http_busy.get(&control).map(|c| c.0) != Some(claim) {
+                        return;
+                    }
                     self.http_busy.remove(&control);
                     self.http_busy_logged.remove(&control);
                     if failed {
@@ -900,8 +912,11 @@ impl Daemon {
             return;
         }
         let before: HashSet<SourceKey> = self.wanted.keys().cloned().collect();
-        // Error faces belong to the controls as they were; a new config starts clean.
+        // Error faces and request claims belong to the controls as they were; a new config
+        // starts clean (a request still in flight then ends without effect).
         self.key_errors.clear();
+        self.http_busy.clear();
+        self.http_busy_logged.clear();
         self.re_resolve();
         self.update_wanted();
         // Sources still wanted keep running; run them now, as a fresh config always did.
@@ -1959,7 +1974,7 @@ impl Daemon {
     /// request claim or shares the one an earlier step in `planned` holds
     /// ([`Self::claim_for`]).
     fn http_step(&mut self, h: &HttpAction, cx: &ActCx, planned: &mut [Step]) -> Option<Step> {
-        let shared = self.claim_for(&cx.id, planned)?;
+        let (shared, claim) = self.claim_for(&cx.id, planned)?;
         let Some(Ok(rc)) = self.controls.resolved.get(&cx.id) else {
             self.release_unless_shared(&cx.id, shared);
             return None;
@@ -1986,6 +2001,7 @@ impl Daemon {
                 resolver: self.hub.resolver(),
             },
             control: cx.id.clone(),
+            claim,
             report: true,
         }));
         hand_over_report(planned, &cx.id);
@@ -1997,7 +2013,7 @@ impl Daemon {
     /// control's visible inputs. A refusal is a log line and the key's error face. The claim as
     /// for [`Self::http_step`].
     fn obs_step(&mut self, o: &ObsAction, cx: &ActCx, planned: &mut [Step]) -> Option<Step> {
-        let shared = self.claim_for(&cx.id, planned)?;
+        let (shared, claim) = self.claim_for(&cx.id, planned)?;
         let Some(Ok(rc)) = self.controls.resolved.get(&cx.id) else {
             self.release_unless_shared(&cx.id, shared);
             return None;
@@ -2025,6 +2041,7 @@ impl Daemon {
             pool: self.hub.obs(),
             resolver: self.hub.resolver(),
             control: cx.id.clone(),
+            claim,
             report: true,
         }));
         hand_over_report(planned, &cx.id);
@@ -2079,13 +2096,14 @@ impl Daemon {
             self.show_key_error(cx.id.clone());
             return None;
         }
-        self.claim_for(&cx.id, planned)?;
+        let (_, claim) = self.claim_for(&cx.id, planned)?;
         let step = Step::WindowKey(Box::new(actions::WindowKeyStep {
             keys,
             class,
             times,
             path: self.hyprctl_path.clone(),
             control: cx.id.clone(),
+            claim,
             report: true,
         }));
         hand_over_report(planned, &cx.id);
@@ -2094,12 +2112,18 @@ impl Daemon {
 
     /// The request claim for a new request step (`http`, `obs`, window hotkey) of control `id`:
     /// one claim per planned action. When an earlier request step of the same action
-    /// (`planned`) holds it, the new step shares it (`Some(true)`); otherwise it takes it
-    /// (`Some(false)`), or `None` while an earlier press's requests are still in flight (the
+    /// (`planned`) holds it, the new step shares it (`Some((true, claim))`); otherwise it takes
+    /// a new one (`Some((false, claim))`), or `None` while an earlier press's requests are still in flight (the
     /// press is dropped, see [`Self::claim_request`]).
-    fn claim_for(&mut self, id: &ControlId, planned: &[Step]) -> Option<bool> {
-        let shared = planned.iter().any(|s| s.request_control() == Some(id));
-        (shared || self.claim_request(id)).then_some(shared)
+    fn claim_for(&mut self, id: &ControlId, planned: &[Step]) -> Option<(bool, u64)> {
+        let earlier = planned
+            .iter()
+            .filter_map(Step::request_claim)
+            .find(|(c, _)| *c == id);
+        match earlier {
+            Some((_, claim)) => Some((true, claim)),
+            None => self.claim_request(id).map(|claim| (false, claim)),
+        }
     }
 
     /// A request step was not planned after all: give its claim back, unless an earlier step of
@@ -2113,9 +2137,13 @@ impl Daemon {
     /// Mark a control's requests (`http`, `obs`, window hotkey) as in flight. False (and one log
     /// line until they are done) while an earlier action's still are: at most one action's
     /// requests per control at a time.
-    fn claim_request(&mut self, id: &ControlId) -> bool {
+    fn claim_request(&mut self, id: &ControlId) -> Option<u64> {
         let now = Instant::now();
-        if self.http_busy.get(id).is_some_and(|until| now < *until) {
+        if self
+            .http_busy
+            .get(id)
+            .is_some_and(|(_, until)| now < *until)
+        {
             if self.http_busy_logged.insert(id.clone()) {
                 log::warn!(
                     "request action of {}:{}:{}: still waiting for the last request; press dropped",
@@ -2124,11 +2152,14 @@ impl Daemon {
                     id.3
                 );
             }
-            return false;
+            return None;
         }
-        self.http_busy.insert(id.clone(), now + HTTP_BUSY_EXPIRY);
+        let claim = self.next_claim;
+        self.next_claim += 1;
+        self.http_busy
+            .insert(id.clone(), (claim, now + HTTP_BUSY_EXPIRY));
         self.http_busy_logged.remove(id);
-        true
+        Some(claim)
     }
 
     /// Show a key's error face for [`ERROR_FACE_FOR`] after its `http` request failed. Only keys
@@ -2423,8 +2454,8 @@ fn is_release(e: &InputEvent) -> bool {
 /// ones in `planned` no longer do (their failures still count, see [`actions::run_steps`]).
 fn hand_over_report(planned: &mut [Step], id: &ControlId) {
     for step in planned {
-        if let Some((control, report)) = step.request_claim() {
-            if control == id {
+        if step.request_claim().is_some_and(|(c, _)| c == id) {
+            if let Some(report) = step.request_report() {
                 *report = false;
             }
         }

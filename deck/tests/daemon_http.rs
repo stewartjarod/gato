@@ -273,3 +273,44 @@ fn a_sequence_of_two_http_steps_sends_both_and_an_earlier_failure_shows_the_erro
     wait_until("the error face", || shows_error(&out, 1, "Half"));
     handle.stop();
 }
+
+/// A config reload frees every claim (a press right after it sends), and a request that ends
+/// after the reload does not bring back an error face: its control holds no claim any more.
+#[test]
+fn a_reload_frees_the_claim_and_a_late_failure_shows_no_error_face() {
+    let dir = temp_dir("http-reload");
+    let (port, got) = answer_after("500 Internal Server Error", Duration::from_millis(1500));
+    let cfg = |label: &str| {
+        deck(json!({
+            "0": {"label": label, "action": {"type": "http", "method": "POST",
+                  "url": format!("http://127.0.0.1:{port}/slow")}}
+        }))
+    };
+    let config_path = dir.join("cfg").join("deck.json");
+    let (handle, socket, out, _inputs) = start_daemon(&dir, Kind::Original, Some(&cfg("Slow")));
+    let mut c = Client::connect(&socket);
+    c.expect("deck connected", deck_connected);
+    wait_until("keys drawn", || key_png(&out, 0).is_some());
+
+    press(&mut c, 0);
+    got.recv_timeout(Duration::from_secs(8))
+        .expect("first request");
+    std::fs::write(&config_path, cfg("Reloaded")).unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    // The first request is still waiting on its answer, yet the reloaded key sends at once.
+    press(&mut c, 0);
+    got.recv_timeout(Duration::from_millis(800))
+        .expect("a press right after the reload sends");
+    // The first request's 500 lands after the reload: it holds no claim, so no error face.
+    // (The second one's own failure is still shown when it ends.)
+    // The first one is answered about 1.5 s after it arrived, the second about 0.9 s later.
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(
+        !shows_error(&out, 0, "Reloaded"),
+        "no stale error face from the request sent before the reload"
+    );
+    wait_until("the second request's error face", || {
+        shows_error(&out, 0, "Reloaded")
+    });
+    handle.stop();
+}

@@ -485,7 +485,9 @@ v1 inline key draws exactly as before.
   steps are planned, and every later request step of the same action shares it, so a sequence mixing them sends all of
   them in step order. Only the last one reports (`RequestDone`), failed when any of them failed (the key's error face). A
   press while the claim is held is dropped with one log line; the claim is released by that report, when a sequence
-  stops at its cap before the reporting step (reported as failed), or after 15 s. `hyprctl eval` exits 0 even when
+  stops at its cap before the reporting step (reported as failed), on a config reload, or after 15 s. Each claim has a
+  number the report carries, so the end of requests sent under a claim that is gone (a reload, or a later press's claim)
+  is ignored: no stale error face, no freed slot. `hyprctl eval` exits 0 even when
   Hyprland does not know a key name or the window closed mid-send, so neither shows the error face. `hyprctl` is a
   `PATH` lookup, as for the other hotkeys.
 `command`, `gato`, `hotkey` and `block` have a 10 s deadline; the whole process group is killed on timeout. A dial turn of N
