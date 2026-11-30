@@ -293,7 +293,7 @@ checks its socket 10 times a second (a wake-up every 100 ms while idle). While O
   (SHA-256, never sent as is), and never reaches a command line, an environment or a log. A plain-text password makes the
   control an error.
 - Every `obs` source with the same host, port and password shares one connection, open only while a control using it is
-  shown (or `background`). It reconnects after 1 s, doubling to 5 minutes, back to 1 s once a connection lasted a minute;
+  shown (or `background`); while up, its thread reads the socket 10 times a second. It reconnects after 1 s, doubling to 5 minutes, back to 1 s once a connection lasted a minute;
   each new reason is logged once (host and port, never the password). Pressing a key with an `obs` action while it is
   down cuts the wait short (at most once every 5 s), so keys come back as soon as OBS does.
 - A page change away and back (past the 5 s grace) or a config reload closes the connection and opens a new one; that is
@@ -401,7 +401,9 @@ Actions never fire off-page. At most 8 background sources run per daemon: a sour
 `var` and `gato` state are not sources. The first 8 in deck order (serial, page, kind, index) keep running; the rest run
 only while shown, and the daemon logs one line saying which. Unplugging the deck or a reload that removes the block stops
 background sources exactly like shown ones (a stream 5 s later). Blocks without `background` cost nothing extra.
-`background` is a block setting: a hand-written `source` in `deck.json` that names it is an error.
+With `per_control` each control is its own source, so every such key takes its own background slot (of the 8) and runs
+its own stream off-page: eight timer keys fill the cap. `background` is a block setting: a hand-written `source` in a
+version 2 `deck.json` that names it is an error (a version 1 file ignores it, with a warning).
 
 ## Actions beyond `command`
 
@@ -596,7 +598,8 @@ Registry note, `timer`: one clock per key. Its source is `per_control` and `back
 the state lives in `$XDG_RUNTIME_DIR/gato-timer-$GATO_CONTROL`; keys given the same `id` share
 `$XDG_RUNTIME_DIR/gato-timer-<id>` instead (a manual `id` wins, and survives layout edits that rename `GATO_CONTROL`).
 It keeps running while the key is on any page of a connected deck and notifies once (`notify-send`) when it reaches
-zero; past the cap of 8 background sources it runs only while shown, and then shows `Done` (urgent) when you come
+zero. Each timer key (each `GATO_CONTROL`, or each distinct `id`) uses one of the 8 background slots and one
+stream of its own while off-page; past the cap it runs only while shown, and then shows `Done` (urgent) when you come
 back. A timer more than about 10 seconds overdue never notifies. Two keys on one `id` run two streams; a claim file
 made with noclobber (`gato-timer-<id>.end-<end>`, removed right after and by the next press) lets only one of them flip to done and notify.
 Without a runtime directory the key shows `No dir`. `sound` keeps its pid file in the same directory.

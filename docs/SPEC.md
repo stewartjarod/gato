@@ -286,7 +286,8 @@ against their spec, and an input a block does not declare is rejected.
 
 Any `state` may also say **`background: true`**: the source keeps running, and its state current, while the block is on any
 page of a connected deck, not only the shown one (no action fires off-page; a source script may do its own side effect).
-At most 8 background sources per daemon, counted as distinct sources (a source shared by several controls counts once;
+At most 8 background sources per daemon, counted as distinct sources (a source shared by several controls counts once,
+while each control of a `per_control` source is its own source, with its own slot and its own stream off-page;
 `var` and `gato` are not sources); the first 8 in control order (deck serial, page, control kind, index) keep running, the
 rest run only while shown, with one log line each time that list changes. Background sources stop on deck disconnect and
 reload exactly like shown ones (a stream 5 s later). `background` on an inline source in a v2 `deck.json` is a validation error; a v1 file ignores it with a warning (`live
