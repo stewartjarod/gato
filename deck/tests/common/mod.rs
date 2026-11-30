@@ -110,7 +110,23 @@ impl AsRef<Path> for TestDir {
 
 impl Drop for TestDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        remove_tree(&self.0);
+    }
+}
+
+/// Remove `dir` and everything in it. A daemon thread that outlives its test (a fake deck writing
+/// one last key PNG) can add a file while the folder is being removed, and `remove_dir_all` then
+/// fails with "directory not empty"; try again for up to a second so no `gato-deck-test-*`
+/// folder is left behind.
+pub fn remove_tree(dir: &Path) {
+    let until = Instant::now() + Duration::from_secs(1);
+    loop {
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => return,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) if Instant::now() < until => thread::sleep(Duration::from_millis(20)),
+            Err(_) => return,
+        }
     }
 }
 
