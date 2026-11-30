@@ -39,7 +39,7 @@ Unknown keys are errors. Every field:
 | `state` | no | one state source, `{ "use": "<behavior>", ...params }` (below); add `"background": true` to keep it running off-page (see "Background sources") |
 | `render` | no | slots `icon`, `title`, `value`, `caption`, `band`, `bandColor`, `color`, `progress` |
 | `on` | no | `{ input: action }`; inputs `press`, `release`, `hold`, `double` (keys), `cw`, `ccw`, `press`, `release` (dials), `press`, `release` (pedals) |
-| `hosts` | no | hostnames an `http` source or a `url:` icon may reach |
+| `hosts` | no | hosts an `http` source, an `http` action or a `url:` icon may reach: a literal host, or exactly `"{input.<name>}"` for a string input, whose value must be a host on your network (see "Hosts on your network") |
 | `act` | no | script (a literal path inside the folder) a `block` action runs |
 | `tags` | no | list of text labels for finding the block (`["github", "ci"]`) |
 | `requires` | no | programs the block needs on PATH, bare names matching `[A-Za-z0-9._+-]+` (`["gh"]`); no slashes |
@@ -76,8 +76,8 @@ A slot is a fixed value, a template, or a `when` list:
   `hosts`. A block's
   `file:` path must be in the cover-art cache or inside the file scope (`$HOME`/`$XDG_RUNTIME_DIR`, not private folders or
   other blocks). Icon files must be regular files; pictures larger than 2048 x 2048 are not drawn.
-- Actions: `command`, `page`, `hotkey`, `gato`, `toggle`, `sequence` (with `wait` steps), `back`, `block`, and the
-  variable actions `set`, `toggle` with `var`, `add` (see "Variables").
+- Actions: `command`, `page`, `hotkey`, `gato`, `toggle`, `sequence` (with `wait` steps), `back`, `block`, `http` (see
+  "The http action"), and the variable actions `set`, `toggle` with `var`, `add` (see "Variables").
 
 ## One example per behavior
 
@@ -222,8 +222,32 @@ file must resolve inside `$HOME` or `$XDG_RUNTIME_DIR`, be a regular file of at 
 }
 ```
 
-`https` only (plain `http` only to a loopback host), the host must be in `hosts`, 5 s timeout, 256 KiB body, no redirects,
-`every` at least 10 (default 60). `path` is a dot path into the JSON (`a.b.0.c`).
+`https`, or plain `http` to a host on your network (below); the host must be in `hosts`, 5 s timeout, 256 KiB body, no
+redirects, `every` at least 10 (default 60). `path` is a dot path into the JSON (`a.b.0.c`).
+
+### Hosts on your network
+
+A block for a LAN service (Home Assistant, a NAS, n8n) cannot know its address, so a `hosts` entry may be exactly
+`"{input.<name>}"` for a string input, and the person using the block picks the host:
+
+```json
+"inputs": { "host": { "type": "string", "required": true, "description": "homeassistant.local or 192.168.1.20" } },
+"hosts": ["{input.host}"],
+"state": { "use": "http", "url": "http://{input.host}:8123/api/states/{input.entity}", "headers": { "Authorization": "Bearer {input.token}" } }
+```
+
+- The value must be on your network: `localhost`, a loopback or private IPv4 address (`127.x`, `10.x`, `172.16.x`-`172.31.x`,
+  `192.168.x`, link-local `169.254.x`) or a `.local` name. A bare host only: no scheme, user name, port (the URL carries the
+  port, 1-65535), path or IPv6 address. Anything else (a public name, `8.8.8.8`, a secret) makes that control an error
+  (`!` and `block-error`).
+- A placeholder must be the whole entry: `"{input.sub}.example.com"` is refused, so an input can never pick a public host.
+  A public endpoint still needs a literal entry.
+- Plain `http` reaches only such hosts (literal or input-bound); `https` reaches them too, and any literal host.
+- A `.local` name is looked up by the daemon once per request (2 s deadline), every address it gives must be loopback or
+  private (IPv4 as above, IPv6 `::1`, `fe80::/10`, `fc00::/7`), and curl is pinned to the first IPv4 address
+  (`--resolve`), so a name that points at a public address, now or later (DNS rebinding), is refused and never contacted.
+  Requests to these hosts never use a proxy from the environment.
+- `gato info` and the `gato add` confirmation show such an entry as "a host you choose on your network (input `host`)".
 
 ### clock
 
@@ -346,10 +370,37 @@ state (every field missing), so `state.x` is false but `not state.x` is true.
   `hold` on a dial-only block is an error); a control gets only the entries for its own kind.
 - A strip segment runs its own `tap`/`swipe-*` when defined. Without them a tap presses the dial and a swipe changes page.
 - `sequence` waits sum to at most 10 s, nest at most 2 deep, and the whole sequence is killed at 10 s.
+- `http` sends one request, see below.
 - `block` runs the block's own script as `<script> act <input> [ticks]` with the inputs in `GATO_INPUT_*` and the control in
   `GATO_CONTROL` (below). Set `"act": "./x.sh"`
   in `block.json`, or let the `program` state's relative `run` double as the script. `{ "type": "block" }` passes the input that
   fired (`press`, `cw`, ...); `{ "type": "block", "input": "mute" }` passes that name.
+
+### The http action
+
+```json
+"on": {
+  "press": { "type": "http", "method": "POST", "url": "http://{input.host}:8123/api/services/light/toggle",
+             "headers": { "Authorization": "Bearer {input.token}" }, "body": { "entity_id": "{input.entity}" } }
+}
+```
+
+- `method` is `POST` or `PUT`. `url`, header values and the strings inside `body` are templates of `{input.…}` values (no
+  `{state.…}`); write `{{` for a literal brace. `body` is JSON (sent as `application/json`) or a string (sent as
+  `text/plain; charset=utf-8`), at most 64 KiB; a `Content-Type` header overrides the type. It is sent exactly as written
+  (a leading `@` is just a character).
+- Secrets go in headers only: a header value may be `"secret:<name>"` or use a secret input (`Bearer {input.token}`); both
+  are looked up right before the request and reach curl on stdin, never its command line, the environment or a log. A
+  `url` or `body` that uses an input holding a secret makes the control an error.
+- The host follows the `http` source rules: it must be in the block's `hosts` (literal, or input-bound on your network),
+  `https`, or plain `http` to a host on your network, with `.local` names looked up and pinned.
+- 5 s, no redirects (a 3xx is just a status), the response read up to 64 KiB and thrown away: only the status counts. One
+  request per press (a dial turn of several ticks still sends one). A status outside 200-299, a timeout or a refused host
+  shows the key's error face for 1.5 s and logs one line with the host and the status or reason (never the path, query,
+  headers or body). Inside a `sequence` it runs in step order like any step.
+- In `deck.json` (a key's `action`, a dial's `cw`, an `on` entry) the `url` must be written out in full, without
+  placeholders: since you typed it, it may name any `https` host, or a host on your network over plain `http`; it is not
+  held to a block's `hosts`. Inline actions need `"version": 2`.
 
 ### `GATO_CONTROL`: which control a script runs for
 
@@ -373,7 +424,7 @@ Auto page switching is on the page, not the block: `"pages": [ { "name": "Browse
 ## Safety rules for a block author
 
 - **Secrets are environment-only.** An input of `"secret:<name>"` is looked up with `secret-tool lookup gato <name>`. It reaches
-  your script only as `GATO_INPUT_<NAME>` (upper case, `-` becomes `_`), or an `http` header. In `run`, `args`, `url` and every
+  your script only as `GATO_INPUT_<NAME>` (upper case, `-` becomes `_`), or an `http` header (source or action). In `run`, `args`, `url` and every
   template it renders empty. Never put a secret in `deck.json`, `with`, a script argument or a log line.
 - **No shell for values.** A `command.run` that uses `{input.x}` or `{state.x}` never reaches a shell: it is split into
   words (spaces separate them, `'…'` is literal, `"…"` allows only `\"` and `\\`, `\` escapes one character) and run
@@ -390,12 +441,15 @@ Auto page switching is on the page, not the block: `"pages": [ { "name": "Browse
   word after a program that takes options, and never hand one to an interpreter (`sh -c`, `env`, `xargs`, `find -exec`,
   `ssh`), which runs it. Put it after a fixed prefix (`xdg-open https://github.com/{input.repo}/actions`) or after `--`
   (`notify-send -- {state.title}`), where the program supports it.
-- **Scope.** `file` stays inside `$HOME` or `$XDG_RUNTIME_DIR` and out of the private folders and other blocks. `http` needs the
-  host in `hosts` and `https`. Scripts run with cwd = the block folder, `PATH` = the daemon's plus `~/.local/bin`.
-- **Caps** (an error, never truncation): poll output 64 KiB, stream line 16 KiB, `file` 64 KiB, `http` body 256 KiB, cover art
+- **Scope.** `file` stays inside `$HOME` or `$XDG_RUNTIME_DIR` and out of the private folders and other blocks. `http` (source and
+  action) needs the host in `hosts` and `https`, or plain `http` to a host on your network; an input-bound host must be on
+  your network. Scripts run with cwd = the block folder, `PATH` = the daemon's plus `~/.local/bin`.
+- **Caps** (an error, never truncation): poll output 64 KiB, stream line 16 KiB, `file` 64 KiB, `http` body 256 KiB, `http` action body 64 KiB and
+  response 64 KiB (read, then discarded), cover art
   and `url:` icons 2 MiB and 1024 × 1024 px (`https` from a public host only), `block.json` 256 KiB, `deck.json` 4 MiB, deck and page names
   64 characters, variables 256 and 64 KiB in all (a value at most 256 bytes), background sources 8. The socket takes lines of at most 64 KiB, 16 clients, and 16 unhandled lines per client.
-  **Deadlines:** poll min(`every`, 20) s, `command`/`gato`/`hotkey`/`block` 10 s, `sequence` 10 s.
+  **Deadlines:** poll min(`every`, 20) s, `command`/`gato`/`hotkey`/`block` 10 s, `sequence` 10 s, `http` 5 s (plus at
+  most 2 s to look up a `.local` name).
 - A bad block disables only its own controls (the `!` face, plus a `block-error` event on the socket). It never takes the
   deck down.
 - Sources run only while a control using them is on the current page of a connected deck (any page with

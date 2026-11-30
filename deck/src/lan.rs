@@ -271,7 +271,7 @@ mod tests {
             ("ha.local:8123", "no port"),
             ("[::1]", "no port, no IPv6"),
             ("fe80::1", "no IPv6"),
-            ("user@ha.local", "user name"),
+            ("user@ha.example.local", "user name"), // privacy-ok: a refused host value, not an address
             ("http://ha.local", "bare host"),
             ("ha.local/x", "not a host name"),
         ] {

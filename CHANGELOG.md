@@ -14,6 +14,9 @@ All notable changes to this plugin are listed here. The format follows
 - **deck:** daemon variables: a `var` state behavior (`state.value`), `set`, `toggle` with `var` and `add` actions (names may use `{input.*}`), redrawn at once on change; at most 256 variables and 64 KiB, kept in `~/.local/state/gato/vars.json` (0600, at most one write a second and on SIGTERM/SIGINT; a broken file is kept as `vars.json.bad`); names may use only `{input.*}` and never render empty; the editor validates the new actions like the daemon
 - **deck:** `background: true` on a block's `state` keeps its source running while the block is on any page of a connected deck (at most 8 per daemon; the rest run only while shown); it stops on unplug and reload like any source
 - **cli:** `gato ctl var list|get|set|unset` and the socket `var` op to read and manage daemon variables
+- **deck:** a block's `hosts` entry may be `"{input.host}"`: the person using it picks a host on their network (`localhost`, a private IPv4 address or a `.local` name). Plain `http` now reaches any such host; `.local` names are looked up by the daemon and every address must be private, and curl is pinned to it, so a name pointing at a public address is refused (no DNS rebinding)
+- **deck:** the `http` action sends one `POST` or `PUT` (url, headers and body from `{input.*}`; secrets in headers only, over stdin) under the `http` source's host rules; 5 s, 64 KiB each way, no redirects; a status outside 2xx shows the key's error face for a moment. A `deck.json` http action spells out its url and may reach any `https` host or a host on your network. The editor validates it like the daemon
+- **cli:** `gato info` and the `gato add` confirmation show an input-bound host as "a host you choose on your network (input `host`)"; `--json` adds `hosts_described`
 
 ## [0.3.0] - 2026-11-30
 
