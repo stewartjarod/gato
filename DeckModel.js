@@ -35,10 +35,12 @@ var DEFAULT_HAND_BACK = "streamdeck -n"
 var ACTION_TYPES = ["none", "command", "page", "gato", "hotkey"]
 // Every action type a schema v2 document may hold. ACTION_TYPES stays the list the inspector cycles through
 // (each of those has a default value); toggle, sequence, wait, back, block, set and add are edited as JSON for now.
-var ACTION_TYPES_V2 = ACTION_TYPES.concat(["toggle", "sequence", "wait", "back", "block", "set", "add"])
+var ACTION_TYPES_V2 = ACTION_TYPES.concat(["toggle", "sequence", "wait", "back", "block", "set", "add", "http"])
 // Daemon variables (deck/src/vars.rs): name charset and the longest text value, in UTF-8 bytes.
 var VAR_NAME = /^[a-z0-9_.-]{1,64}$/
 var MAX_VAR_VALUE_BYTES = 256
+// The largest `http` action body, as written (MAX_REQUEST_BODY in deck/src/sources/http.rs).
+var MAX_HTTP_BODY_BYTES = 64 * 1024
 // Native state keys the deck can bind to (`stateFrom`, dial/strip `valueFrom`). Pushed with the `state` op.
 var STATE_KEYS = [
   "lights.on", "lights.brightness", "lights.temperature",
@@ -529,6 +531,7 @@ function actionErrorIn(a, v2, seqDepth, step) {
   }
   // `"var": null` counts as absent (a classic toggle), as in the daemon.
   if (a.type === "set" || a.type === "add" || (a.type === "toggle" && a.var != null)) return varActionError(a, needsV2)
+  if (a.type === "http") return httpActionError(a, v2)
   if (a.type === "toggle") {
     if (a.if === undefined) return "toggle needs 'if' with 'then' and 'else', or 'var'"
     inner = needsV2("toggle")
@@ -611,6 +614,65 @@ function varValueError(v) {
   if (typeof v === "boolean" || (typeof v === "number" && isFinite(v))) return null
   if (typeof v === "string") return utf8Length(v) <= MAX_VAR_VALUE_BYTES ? null : "var value is longer than " + MAX_VAR_VALUE_BYTES + " bytes"
   return "var value must be true, false, a number or text"
+}
+
+// Mirrors http_action + check_http in deck/src/config.rs for deck.json (the url must be written out in full):
+// shape first, then version 2, then the url, headers and body.
+var HTTP_KEYS = ["type", "method", "url", "headers", "body"]
+var HTTP_HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/
+function httpActionError(a, v2) {
+  var keys = Object.keys(a)
+  for (var i = 0; i < keys.length; i++) if (HTTP_KEYS.indexOf(keys[i]) < 0) return "http: unknown key '" + keys[i] + "'"
+  if (a.method !== "POST" && a.method !== "PUT") return "http 'method' must be POST or PUT"
+  if (typeof a.url !== "string") return "http needs a text 'url'"
+  var headers = []
+  if (a.headers !== undefined && a.headers !== null) {
+    if (!isObject(a.headers)) return "http 'headers' must be an object of text values"
+    var names = Object.keys(a.headers)
+    for (i = 0; i < names.length; i++) {
+      if (typeof a.headers[names[i]] !== "string") return "http 'headers' must be an object of text values"
+      headers.push([names[i], a.headers[names[i]]])
+    }
+  }
+  if (!v2) return "http action needs version 2"
+  if (/[\r\n\0]/.test(a.url)) return "http 'url' must be one line"
+  var atoms
+  try { atoms = templateAtoms(a.url) } catch (e) { return "http 'url': " + e.message }
+  if (atoms.some(function (x) { return x.field === true })) return "http 'url' in deck.json must be written out in full (no placeholders)"
+  var lower = a.url.trimStart().toLowerCase()
+  if (lower.indexOf("https://") !== 0 && lower.indexOf("http://") !== 0) return "http 'url' must start with https:// or http://"
+  var inner
+  for (i = 0; i < headers.length; i++) {
+    var name = headers[i][0], value = headers[i][1]
+    if (!HTTP_HEADER_NAME.test(name)) return "http: bad header name '" + name + "'"
+    if (/[\r\n\0]/.test(value)) return "http: header '" + name + "' must be one line"
+    inner = httpTemplateError("http header '" + name + "'", value)
+    if (inner) return inner
+  }
+  if (a.body !== undefined && a.body !== null) {
+    var strings = []
+    var collect = function (v) {
+      if (typeof v === "string") strings.push(v)
+      else if (Array.isArray(v)) v.forEach(collect)
+      else if (isObject(v)) Object.keys(v).forEach(function (k) { collect(v[k]) })
+    }
+    collect(a.body)
+    for (i = 0; i < strings.length; i++) {
+      inner = httpTemplateError("http 'body'", strings[i])
+      if (inner) return inner
+    }
+    var written = typeof a.body === "string" ? a.body : JSON.stringify(a.body)
+    if (utf8Length(written) > MAX_HTTP_BODY_BYTES) return "http 'body' is over " + (MAX_HTTP_BODY_BYTES / 1024) + " KiB"
+  }
+  return null
+}
+
+// A template in an `http` action: valid, and {input.…} values only (check_http_template in deck/src/config.rs).
+function httpTemplateError(what, tpl) {
+  var atoms
+  try { atoms = templateAtoms(tpl) } catch (e) { return what + ": " + e.message }
+  if (atoms.some(function (x) { return x.field === true && x.path.indexOf("input.") !== 0 })) return what + " may only use {input.…} values"
+  return null
 }
 
 // Sum of every `wait` below an action (both toggle branches count, like the daemon).

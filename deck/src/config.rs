@@ -196,6 +196,159 @@ pub enum Action {
         var: String,
         by: serde_json::Number,
     },
+    /// Send one http request and keep only its status (see [`HttpAction`]).
+    #[serde(skip)]
+    Http(Box<HttpAction>),
+}
+
+/// The `http` action: `{"type":"http","method":"POST"|"PUT","url":…,"headers":{…},"body":…}`.
+/// `url`, header values and the body's strings are templates of `{input.…}` values; a header
+/// value may be `"secret:<name>"`, and only headers may use secret inputs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HttpAction {
+    /// `POST` or `PUT`.
+    pub method: &'static str,
+    pub url: String,
+    /// Name and template, in the order written.
+    pub headers: Vec<(String, String)>,
+    pub body: Option<HttpBody>,
+    /// Written in deck.json (set by [`crate::resolve`]): the url is literal (checked at load)
+    /// and may reach any https host, or a LAN host over http. Otherwise (block.json) its host
+    /// must be in the block's `hosts`.
+    pub from_deck: bool,
+}
+
+/// An `http` action body: JSON (sent as `application/json`) or text (`text/plain`), unless a
+/// header sets `Content-Type`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HttpBody {
+    Json(Value),
+    Text(String),
+}
+
+/// The keys an `http` action may have.
+const HTTP_KEYS: &[&str] = &["type", "method", "url", "headers", "body"];
+/// Why an `http` action's headers are refused.
+const HTTP_HEADERS: &str = "http 'headers' must be an object of text values";
+
+/// Read an `http` action's shape (checked further by [`check_action`]).
+fn http_action(obj: &serde_json::Map<String, Value>) -> Result<Action, String> {
+    if let Some(k) = obj.keys().find(|k| !HTTP_KEYS.contains(&k.as_str())) {
+        return Err(format!("http: unknown key '{k}'"));
+    }
+    let method = match obj.get("method").and_then(Value::as_str) {
+        Some("POST") => "POST",
+        Some("PUT") => "PUT",
+        _ => return Err("http 'method' must be POST or PUT".into()),
+    };
+    let url = match obj.get("url") {
+        Some(Value::String(u)) => u.clone(),
+        _ => return Err("http needs a text 'url'".into()),
+    };
+    let headers = match obj.get("headers") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Object(h)) => h
+            .iter()
+            .map(|(k, v)| match v {
+                Value::String(s) => Ok((k.clone(), s.clone())),
+                _ => Err(HTTP_HEADERS.to_string()),
+            })
+            .collect::<Result<_, _>>()?,
+        Some(_) => return Err(HTTP_HEADERS.into()),
+    };
+    let body = match obj.get("body") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(HttpBody::Text(s.clone())),
+        Some(v) => Some(HttpBody::Json(v.clone())),
+    };
+    Ok(Action::Http(Box::new(HttpAction {
+        method,
+        url,
+        headers,
+        body,
+        from_deck: false,
+    })))
+}
+
+/// A template in an `http` action: valid, and `{input.…}` values only.
+fn check_http_template(what: &str, tpl: &str) -> Result<(), String> {
+    let paths = crate::template::placeholder_paths(tpl).map_err(|e| format!("{what}: {e}"))?;
+    if paths.iter().any(|p| !p.starts_with("input.")) {
+        return Err(format!("{what} may only use {{input.…}} values"));
+    }
+    Ok(())
+}
+
+/// Every string inside a JSON body (keys stay as written).
+fn body_strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+    match v {
+        Value::String(s) => out.push(s),
+        Value::Array(a) => a.iter().for_each(|x| body_strings(x, out)),
+        Value::Object(m) => m.values().for_each(|x| body_strings(x, out)),
+        _ => {}
+    }
+}
+
+impl HttpBody {
+    /// The body's text as written (JSON compact), for the size check.
+    pub fn written(&self) -> String {
+        match self {
+            HttpBody::Json(v) => v.to_string(),
+            HttpBody::Text(s) => s.clone(),
+        }
+    }
+
+    /// The strings that are templates.
+    pub fn templates(&self) -> Vec<&str> {
+        let mut out = Vec::new();
+        match self {
+            HttpBody::Json(v) => body_strings(v, &mut out),
+            HttpBody::Text(s) => out.push(s),
+        }
+        out
+    }
+}
+
+/// Check an `http` action (after its shape): version 2, the url, headers and body. `deck`: written
+/// in deck.json, where the url must have no placeholder.
+fn check_http(h: &HttpAction, v2: bool, deck: bool) -> Result<(), String> {
+    if !v2 {
+        return Err("http action needs version 2".into());
+    }
+    if !crate::sources::http::single_line(&h.url) {
+        return Err("http 'url' must be one line".into());
+    }
+    let paths =
+        crate::template::placeholder_paths(&h.url).map_err(|e| format!("http 'url': {e}"))?;
+    if deck && !paths.is_empty() {
+        return Err("http 'url' in deck.json must be written out in full (no placeholders)".into());
+    }
+    check_http_template("http 'url'", &h.url)?;
+    let lower = h.url.trim_start().to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+        return Err("http 'url' must start with https:// or http://".into());
+    }
+    for (name, value) in &h.headers {
+        if !crate::sources::http::header_name_ok(name) {
+            return Err(format!("http: bad header name '{name}'"));
+        }
+        if !crate::sources::http::single_line(value) {
+            return Err(format!("http: header '{name}' must be one line"));
+        }
+        check_http_template(&format!("http header '{name}'"), value)?;
+    }
+    if let Some(body) = &h.body {
+        for tpl in body.templates() {
+            check_http_template("http 'body'", tpl)?;
+        }
+        if body.written().len() > crate::sources::http::MAX_REQUEST_BODY {
+            return Err(format!(
+                "http 'body' is over {}",
+                crate::actions::size_text(crate::sources::http::MAX_REQUEST_BODY)
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Why a `toggle` has neither shape.
@@ -207,7 +360,7 @@ impl<'de> Deserialize<'de> for Action {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Action, D::Error> {
         use serde::de::Error;
         let v = Value::deserialize(d)?;
-        match var_action(&v) {
+        match hand_action(&v) {
             Some(r) => r.map_err(D::Error::custom),
             // The derived reader (`remote = "Self"` makes it an inherent function).
             None => Action::deserialize(v).map_err(D::Error::custom),
@@ -215,9 +368,13 @@ impl<'de> Deserialize<'de> for Action {
     }
 }
 
-/// A variable action (`set`, `add`, `toggle` with `var`) read from `v`; `None` for any other.
-fn var_action(v: &Value) -> Option<Result<Action, String>> {
+/// An action read by hand from `v`: a variable action (`set`, `add`, `toggle` with `var`) or
+/// `http`; `None` for any other.
+fn hand_action(v: &Value) -> Option<Result<Action, String>> {
     let obj = v.as_object()?;
+    if obj.get("type").and_then(Value::as_str) == Some("http") {
+        return Some(http_action(obj));
+    }
     let var = || obj.get("var").and_then(Value::as_str).map(str::to_string);
     Some(match obj.get("type")?.as_str()? {
         "set" => match (var(), obj.get("value")) {
@@ -486,12 +643,25 @@ fn check_block_use(
     Ok(())
 }
 
+/// Check an action written in deck.json.
 pub(crate) fn check_action(action: &Action, v2: bool) -> Result<(), String> {
-    check_action_in(action, v2, 0, false)
+    check_action_in(action, v2, 0, false, true)
 }
 
-/// `seq_depth` counts the enclosing `sequence`s; `step` is true for a direct `sequence` step.
-fn check_action_in(action: &Action, v2: bool, seq_depth: usize, step: bool) -> Result<(), String> {
+/// Check an action written in a block.json `on` (always schema v2 rules).
+pub(crate) fn check_block_action(action: &Action) -> Result<(), String> {
+    check_action_in(action, true, 0, false, false)
+}
+
+/// `seq_depth` counts the enclosing `sequence`s; `step` is true for a direct `sequence` step;
+/// `deck` is true for deck.json (an `http` url must then be literal).
+fn check_action_in(
+    action: &Action,
+    v2: bool,
+    seq_depth: usize,
+    step: bool,
+    deck: bool,
+) -> Result<(), String> {
     let needs_v2 = |name: &str| {
         if v2 {
             Ok(())
@@ -536,9 +706,10 @@ fn check_action_in(action: &Action, v2: bool, seq_depth: usize, step: bool) -> R
         Action::Toggle { r#if, then, r#else } => {
             needs_v2("toggle")?;
             crate::template::parse_expr(r#if).map_err(|e| format!("toggle 'if': {e}"))?;
-            check_action_in(then, v2, seq_depth, false)
+            check_action_in(then, v2, seq_depth, false, deck)
                 .map_err(|e| format!("toggle 'then': {e}"))?;
-            check_action_in(r#else, v2, seq_depth, false).map_err(|e| format!("toggle 'else': {e}"))
+            check_action_in(r#else, v2, seq_depth, false, deck)
+                .map_err(|e| format!("toggle 'else': {e}"))
         }
         Action::Sequence { steps } => {
             needs_v2("sequence")?;
@@ -546,7 +717,7 @@ fn check_action_in(action: &Action, v2: bool, seq_depth: usize, step: bool) -> R
                 return Err(format!("sequences nest at most {MAX_SEQUENCE_DEPTH} deep"));
             }
             for step in steps {
-                check_action_in(step, v2, seq_depth + 1, true)?;
+                check_action_in(step, v2, seq_depth + 1, true, deck)?;
             }
             if seq_depth == 0 {
                 let total = total_wait(action);
@@ -581,6 +752,7 @@ fn check_action_in(action: &Action, v2: bool, seq_depth: usize, step: bool) -> R
             needs_v2("add")?;
             check_var_target("add", var)
         }
+        Action::Http(h) => check_http(h, v2, deck),
     }
 }
 
@@ -968,6 +1140,54 @@ mod tests {
                 .err();
             assert_eq!(got.as_deref(), c["expect"].as_str(), "{}", c["action"]);
         }
+    }
+
+    /// The shared http action verdicts (tests/fixtures/deck-v2/http-action-cases.json, also run
+    /// by tests/deck.test.js against DeckModel.js).
+    #[test]
+    fn http_action_verdicts_match_the_shared_table() {
+        let table: Value =
+            serde_json::from_str(&fixture("deck-v2/http-action-cases.json")).unwrap();
+        for c in table["cases"].as_array().unwrap() {
+            let got = serde_json::from_value::<Action>(c["action"].clone())
+                .map_err(|e| e.to_string())
+                .and_then(|a| check_action(&a, c["v2"].as_bool().unwrap()))
+                .err();
+            assert_eq!(got.as_deref(), c["expect"].as_str(), "{}", c["action"]);
+        }
+    }
+
+    #[test]
+    fn http_action_rules_for_blocks_and_body_size() {
+        use serde_json::json;
+        let a = |v: Value| serde_json::from_value::<Action>(v).unwrap();
+        // A block may template the url from its inputs; deck.json may not.
+        let templated =
+            a(json!({"type": "http", "method": "POST", "url": "http://{input.host}:8123/x"}));
+        assert!(check_block_action(&templated).is_ok());
+        assert!(check_action(&templated, true).is_err());
+        assert_eq!(
+            check_block_action(&a(
+                json!({"type": "http", "method": "POST", "url": "https://x.org/{state.id}"})
+            ))
+            .unwrap_err(),
+            "http 'url' may only use {input.…} values"
+        );
+        let big = "a".repeat(64 * 1024 + 1);
+        assert_eq!(
+            check_action(
+                &a(json!({"type": "http", "method": "POST", "url": "https://x.org/", "body": big})),
+                true
+            )
+            .unwrap_err(),
+            "http 'body' is over 64 KiB"
+        );
+        let fits = "a".repeat(64 * 1024 - 2);
+        assert!(check_action(
+            &a(json!({"type": "http", "method": "POST", "url": "https://x.org/", "body": [fits]})),
+            true
+        )
+        .is_err(), "a JSON body is measured as written, quotes and brackets included");
     }
 
     #[test]

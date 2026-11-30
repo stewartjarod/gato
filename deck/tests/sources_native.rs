@@ -8,6 +8,7 @@ use gato_deck::daemon::Ev;
 use gato_deck::lan::Resolver;
 use gato_deck::render::LiveOutcome;
 use gato_deck::scope::parse_url;
+use gato_deck::sources::http::HttpRequest;
 use gato_deck::sources::{art, SourceHub, SourceKey, SourceSpec};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -447,6 +448,247 @@ fn http_source_refuses_a_local_name_that_resolves_to_a_public_address() {
         !argv.contains("ha.local"),
         "the pin is in the config: {argv}"
     );
+}
+
+// ------------------------------------------------------------------ http action
+
+/// An `http` action request to `url` (block hosts `hosts`, or deck.json rules with `None`).
+fn request(dir: &Path, url: &str, hosts: Option<&[&str]>) -> HttpRequest {
+    HttpRequest {
+        method: "POST",
+        url: url.into(),
+        hosts: hosts.map(|h| h.iter().map(|x| x.to_string()).collect()),
+        headers: Vec::new(),
+        inputs: BTreeMap::new(),
+        body: None,
+        base_path: test_path(dir),
+        resolver: table(&[]),
+    }
+}
+
+fn soon() -> Instant {
+    Instant::now() + Duration::from_secs(8)
+}
+
+/// Answer every connection with `status` (and `extra` body bytes); each request's bytes go to
+/// the returned receiver.
+fn answer(status: &'static str, extra: usize) -> (u16, Receiver<Vec<u8>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                s.set_read_timeout(Some(Duration::from_millis(300)))
+                    .unwrap();
+                let mut got = Vec::new();
+                let mut buf = [0u8; 65536];
+                while let Ok(n) = s.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                }
+                let _ = tx.send(got);
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {extra}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = s.write_all(head.as_bytes());
+                let _ = s.write_all(&vec![b'x'; extra]);
+            });
+        }
+    });
+    (port, rx)
+}
+
+#[test]
+fn http_action_sends_method_headers_and_body_and_reads_only_the_status() {
+    let dir = temp_dir("act-http");
+    let (port, got) = answer("201 Created", 0);
+    let mut r = request(
+        &dir,
+        &format!("http://127.0.0.1:{port}/api/services/light/toggle?x=1"),
+        Some(&["127.0.0.1"]),
+    );
+    r.method = "PUT";
+    r.headers = vec![("X-Room".into(), "{input.room}".into())];
+    r.inputs.insert("room".into(), json!("desk"));
+    // `@` first: data-raw sends it as is (curl's `data` would read a file).
+    r.body = Some(("@/etc/passwd\nline two".into(), "text/plain"));
+    let status = r.send(&gato_deck::secrets::Secrets::on_path(""), soon());
+    assert_eq!(status, Ok(201));
+    let req = String::from_utf8(got.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
+    assert!(
+        req.starts_with("PUT /api/services/light/toggle?x=1 HTTP/1.1\r\n"),
+        "{req}"
+    );
+    assert!(req.contains("\r\nX-Room: desk\r\n"), "{req}");
+    assert!(req.contains("\r\nContent-Type: text/plain\r\n"), "{req}");
+    assert!(req.ends_with("\r\n\r\n@/etc/passwd\nline two"), "{req}");
+}
+
+#[test]
+fn http_action_secrets_stay_off_argv_and_lan_names_are_pinned() {
+    let dir = temp_dir("act-secret");
+    let bin = dir.join("bin");
+    write_script(
+        &bin.join("secret-tool"),
+        r#"[ "$1 $2 $3" = "lookup gato ha" ] && printf 'hunter2-token\n'"#,
+    );
+    write_script(
+        &bin.join("curl"),
+        &format!(
+            r#"printf '%s\n' "$@" > "{0}/argv"; cat > "{0}/stdin"; printf 204"#,
+            dir.display()
+        ),
+    );
+    let mut r = request(&dir, "http://ha.local:8123/api/x", Some(&["ha.local"]));
+    r.resolver = table(&[("ha.local", &["192.168.1.20"])]);
+    r.headers = vec![
+        ("Authorization".into(), "Bearer {input.token}".into()),
+        ("X-Raw".into(), "secret:ha".into()),
+    ];
+    r.inputs.insert("token".into(), json!("secret:ha"));
+    r.body = Some((r#"{"entity_id":"light.desk"}"#.into(), "application/json"));
+    let secrets = gato_deck::secrets::Secrets::on_path(bin.as_os_str());
+    assert_eq!(r.send(&secrets, soon()), Ok(204));
+    let argv = std::fs::read_to_string(dir.join("argv")).unwrap();
+    let stdin = std::fs::read_to_string(dir.join("stdin")).unwrap();
+    assert!(!argv.contains("hunter2"), "secret on argv: {argv}");
+    assert!(
+        !argv.contains("ha.local"),
+        "url and pin belong in the config: {argv}"
+    );
+    assert!(
+        !argv.lines().any(|l| l == "--fail"),
+        "the status is read: {argv}"
+    );
+    for flag in [
+        "-q",
+        "--max-time",
+        "5",
+        "--max-filesize",
+        "65536",
+        "=http,https",
+        "-K",
+        "-",
+    ] {
+        assert!(argv.lines().any(|l| l == flag), "{flag} missing: {argv}");
+    }
+    for line in [
+        "url = \"http://ha.local:8123/api/x\"",
+        "header = \"Authorization: Bearer hunter2-token\"",
+        "header = \"X-Raw: hunter2-token\"",
+        "header = \"Content-Type: application/json\"",
+        "resolve = \"ha.local:8123:192.168.1.20\"",
+        "noproxy = \"*\"",
+        "request = \"POST\"",
+        "data-raw = \"{\\\"entity_id\\\":\\\"light.desk\\\"}\"",
+    ] {
+        assert!(stdin.lines().any(|l| l == line), "{line} missing: {stdin}");
+    }
+    // A header that sets Content-Type wins over the default.
+    r.headers = vec![(
+        "content-type".into(),
+        "application/x-www-form-urlencoded".into(),
+    )];
+    assert_eq!(r.send(&secrets, soon()), Ok(204));
+    let stdin = std::fs::read_to_string(dir.join("stdin")).unwrap();
+    assert_eq!(stdin.matches("ontent-").count(), 1, "{stdin}");
+}
+
+#[test]
+fn http_action_refuses_rebinding_unlisted_hosts_and_plain_http_to_public_hosts() {
+    let dir = temp_dir("act-refuse");
+    write_script(
+        &dir.join("bin/curl"),
+        &format!(r#"echo x >> "{}/curls"; printf 200"#, dir.display()),
+    );
+    let secrets = gato_deck::secrets::Secrets::on_path("");
+    let mut r = request(&dir, "http://evil.local/x", Some(&["evil.local"]));
+    r.resolver = table(&[("evil.local", &["192.168.1.2", "93.184.216.34"])]);
+    let e = r.send(&secrets, soon()).unwrap_err();
+    assert!(e.contains("outside your network"), "{e}");
+    let e = request(
+        &dir,
+        "https://other.example.org/x?token=abc",
+        Some(&["api.example.org"]),
+    )
+    .send(&secrets, soon())
+    .unwrap_err();
+    assert!(e.contains("not in the block's hosts"), "{e}");
+    assert!(
+        !e.contains("token=abc"),
+        "errors name the host, never the path: {e}"
+    );
+    // deck.json rules (no hosts list): any https host, plain http only on the LAN.
+    let e = request(&dir, "http://93.184.216.34/x", None)
+        .send(&secrets, soon())
+        .unwrap_err();
+    assert!(e.contains("only allowed to hosts on your network"), "{e}");
+    assert!(!dir.join("curls").exists(), "curl never ran");
+    assert_eq!(
+        request(&dir, "https://hooks.example.org/x", None).send(&secrets, soon()),
+        Ok(200)
+    );
+}
+
+#[test]
+fn http_action_reports_non_2xx_redirects_and_caps() {
+    let dir = temp_dir("act-caps");
+    let secrets = gato_deck::secrets::Secrets::on_path("");
+    let (port, _got) = answer("500 Internal Server Error", 0);
+    let url = format!("http://127.0.0.1:{port}/x");
+    assert_eq!(
+        request(&dir, &url, Some(&["127.0.0.1"])).send(&secrets, soon()),
+        Ok(500)
+    );
+    // A redirect is a status like any other: not followed.
+    let (port, got) = answer("302 Found\r\nLocation: http://127.0.0.1:9/elsewhere", 0);
+    let url = format!("http://127.0.0.1:{port}/x");
+    assert_eq!(
+        request(&dir, &url, Some(&["127.0.0.1"])).send(&secrets, soon()),
+        Ok(302)
+    );
+    got.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(
+        got.recv_timeout(Duration::from_millis(300)).is_err(),
+        "one request only"
+    );
+    // A large response is not read past the cap; the status still counts.
+    let (port, _got) = answer("200 OK", 1024 * 1024);
+    let url = format!("http://127.0.0.1:{port}/x");
+    assert_eq!(
+        request(&dir, &url, Some(&["127.0.0.1"])).send(&secrets, soon()),
+        Ok(200)
+    );
+    // Nothing listening: an error, not a status.
+    let free = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let url = format!("http://127.0.0.1:{free}/x");
+    let e = request(&dir, &url, Some(&["127.0.0.1"]))
+        .send(&secrets, soon())
+        .unwrap_err();
+    assert!(e.contains("could not connect"), "{e}");
+    // A server that never answers: stopped at the 5 s timeout.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}/x", silent.local_addr().unwrap().port());
+    let started = Instant::now();
+    let e = request(&dir, &url, Some(&["127.0.0.1"]))
+        .send(&secrets, soon())
+        .unwrap_err();
+    assert!(e.contains("timed out"), "{e}");
+    assert!(
+        started.elapsed() < Duration::from_secs(7),
+        "{:?}",
+        started.elapsed()
+    );
+    drop(silent);
 }
 
 // ------------------------------------------------------------------ pipewire

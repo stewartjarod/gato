@@ -1,0 +1,301 @@
+{
+  "about": "http action verdicts for deck.json, shared by deck/src/config.rs (Action parsing + check_action) and DeckModel.js (actionError): expect null passes, otherwise the exact error",
+  "cases": [
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x",
+        "body": {
+          "a": 1
+        }
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "PUT",
+        "url": "http://192.168.1.5:8123/api/x",
+        "headers": {
+          "Authorization": "secret:ha",
+          "Content-Type": "text/plain"
+        },
+        "body": "on"
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x",
+        "body": null
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x",
+        "headers": {
+          "X-Note": "for {input.room}"
+        },
+        "body": {
+          "room": "{input.room}"
+        }
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "http",
+            "method": "POST",
+            "url": "https://hooks.example.org/x"
+          },
+          {
+            "type": "wait",
+            "ms": 100
+          }
+        ]
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x"
+      },
+      "v2": false,
+      "expect": "http action needs version 2"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "GET",
+        "url": "https://hooks.example.org/x"
+      },
+      "v2": true,
+      "expect": "http 'method' must be POST or PUT"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "post",
+        "url": "https://hooks.example.org/x"
+      },
+      "v2": true,
+      "expect": "http 'method' must be POST or PUT"
+    },
+    {
+      "action": {
+        "type": "http",
+        "url": "https://hooks.example.org/x"
+      },
+      "v2": true,
+      "expect": "http 'method' must be POST or PUT"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST"
+      },
+      "v2": true,
+      "expect": "http needs a text 'url'"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": 5
+      },
+      "v2": true,
+      "expect": "http needs a text 'url'"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x",
+        "timeout": 3
+      },
+      "v2": true,
+      "expect": "http: unknown key 'timeout'"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x",
+        "headers": [
+          "X: y"
+        ]
+      },
+      "v2": true,
+      "expect": "http 'headers' must be an object of text values"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x",
+        "headers": {
+          "X": 1
+        }
+      },
+      "v2": true,
+      "expect": "http 'headers' must be an object of text values"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x"
+      },
+      "v2": false,
+      "expect": "http action needs version 2"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x\nheader = x"
+      },
+      "v2": true,
+      "expect": "http 'url' must be one line"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "ftp://x.example.org/"
+      },
+      "v2": true,
+      "expect": "http 'url' must start with https:// or http://"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "{input.url}"
+      },
+      "v2": true,
+      "expect": "http 'url' in deck.json must be written out in full (no placeholders)"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "http://{input.host}:8123/api"
+      },
+      "v2": true,
+      "expect": "http 'url' in deck.json must be written out in full (no placeholders)"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://x.example.org/{state.id}"
+      },
+      "v2": true,
+      "expect": "http 'url' in deck.json must be written out in full (no placeholders)"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://x.example.org/{input.id"
+      },
+      "v2": true,
+      "expect": "http 'url': unterminated '{' at position 22"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x",
+        "headers": {
+          "Bad Name": "x"
+        }
+      },
+      "v2": true,
+      "expect": "http: bad header name 'Bad Name'"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x",
+        "headers": {
+          "X": "a\r\nInjected: 1"
+        }
+      },
+      "v2": true,
+      "expect": "http: header 'X' must be one line"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x",
+        "headers": {
+          "X": "{state.v}"
+        }
+      },
+      "v2": true,
+      "expect": "http header 'X' may only use {input.…} values"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x",
+        "body": {
+          "a": [
+            "{state.v}"
+          ]
+        }
+      },
+      "v2": true,
+      "expect": "http 'body' may only use {input.…} values"
+    },
+    {
+      "action": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://hooks.example.org/x",
+        "body": "{input.x"
+      },
+      "v2": true,
+      "expect": "http 'body': unterminated '{' at position 0"
+    },
+    {
+      "action": {
+        "type": "toggle",
+        "if": "state.on",
+        "then": {
+          "type": "http",
+          "method": "POST",
+          "url": "https://hooks.example.org/x"
+        },
+        "else": {
+          "type": "http",
+          "method": "PUT",
+          "url": "{input.u}"
+        }
+      },
+      "v2": true,
+      "expect": "toggle 'else': http 'url' in deck.json must be written out in full (no placeholders)"
+    }
+  ]
+}

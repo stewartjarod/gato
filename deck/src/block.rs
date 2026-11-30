@@ -5,7 +5,7 @@
 //! `config::validate`, so errors read as a reason a person can act on. A bad block never takes
 //! the others down: the store keeps its parse error and `get` hands it back.
 
-use crate::config::{check_action, Action};
+use crate::config::{check_block_action, Action};
 use crate::template::{parse_slot, Slot};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -454,7 +454,7 @@ fn parse_on(v: Option<&Value>) -> Result<BTreeMap<String, Action>, String> {
         }
         let action: Action =
             serde_json::from_value(value.clone()).map_err(|e| format!("on '{event}': {e}"))?;
-        check_action(&action, true).map_err(|e| format!("on '{event}': {e}"))?;
+        check_block_action(&action).map_err(|e| format!("on '{event}': {e}"))?;
         out.insert(event.clone(), action);
     }
     Ok(out)

@@ -187,9 +187,22 @@ pub fn start_daemon_full(
         watch_hotplug: false,
         hyprland,
         vars: dir.join("state").join("gato").join("vars.json"),
+        resolver: RESOLVER.with(|r| r.borrow_mut().take()),
     })
     .expect("daemon starts");
     (handle, socket, out.join(SERIAL), inputs)
+}
+
+thread_local! {
+    /// The resolver the next daemon this thread starts uses (see [`use_resolver`]).
+    static RESOLVER: std::cell::RefCell<Option<gato_deck::lan::Resolver>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Make the next daemon this test thread starts look names up in `resolver` (never real DNS).
+#[allow(dead_code)]
+pub fn use_resolver(resolver: gato_deck::lan::Resolver) {
+    RESOLVER.with(|r| *r.borrow_mut() = Some(resolver));
 }
 
 thread_local! {

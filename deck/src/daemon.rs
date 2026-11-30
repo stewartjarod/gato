@@ -9,7 +9,7 @@
 use crate::actions::{self, Nav, Step, ACTION_TIMEOUT, SEQUENCE_TIMEOUT};
 use crate::autopage::{AutoPage, FocusDebounce};
 use crate::block::BlockStore;
-use crate::config::{Action, ConfigStore, DeckCfg};
+use crate::config::{Action, ConfigStore, DeckCfg, HttpAction, HttpBody};
 use crate::controls::{self, ControlError, ControlId, Controls};
 use crate::device::{self, Availability, DevCmd, Enumerator, OpenError, RawInput};
 use crate::gesture::{Fire, Gestures};
@@ -22,6 +22,7 @@ use crate::render::{self, KeyVisual, LiveOutcome, Palette, Renderer, SegmentVisu
 use crate::resolve::ResolvedControl;
 use crate::server;
 use crate::sources::art::{self, UrlIcons};
+use crate::sources::http::HttpRequest;
 use crate::sources::{hyprland, program, SourceHub, SourceKey};
 use crate::template::{eval, parse_expr, render_str, Scope};
 use crate::vars::{VarOp, Vars};
@@ -49,6 +50,8 @@ const HOTPLUG_SETTLE: Duration = Duration::from_millis(300);
 const TICK: Duration = Duration::from_millis(20);
 /// How long the identify flash lasts.
 const FLASH_FOR: Duration = Duration::from_millis(1500);
+/// How long a key shows its error face after its `http` request failed.
+const ERROR_FACE_FOR: Duration = Duration::from_millis(1500);
 /// deck.json is read this long after the last change, so an editor's write settles first.
 const CONFIG_DEBOUNCE: Duration = Duration::from_millis(200);
 /// Most native state keys a client may set (`state` op).
@@ -155,6 +158,9 @@ pub struct Options {
     pub hyprland: Option<hyprland::Config>,
     /// Where daemon variables persist (`paths::vars_path()` in production).
     pub vars: PathBuf,
+    /// Looks up `.local` names for `http` sources and actions; `None` is the system resolver
+    /// (tests pass a fixed table, never real DNS).
+    pub resolver: Option<crate::lan::Resolver>,
 }
 
 /// A running daemon. Dropping it does not stop the daemon; call [`Handle::stop`] or [`Handle::wait`].
@@ -203,6 +209,9 @@ pub fn spawn(opts: Options) -> io::Result<Handle> {
     let blocks_watcher = watch_blocks(&opts.blocks, tx.clone());
     let socket = opts.socket.clone();
     let mut hub = SourceHub::new(tx.clone());
+    if let Some(r) = opts.resolver {
+        hub.set_resolver(r);
+    }
     if let Some(cfg) = opts.hyprland {
         hub.set_hyprland(hyprland::Monitor::start(cfg, tx.clone()));
     }
@@ -220,6 +229,7 @@ pub fn spawn(opts: Options) -> io::Result<Handle> {
         url_icons,
         vars: Vars::load(opts.vars),
         var_error: None,
+        key_errors: HashMap::new(),
         background_over: BTreeSet::new(),
         redraw_due: BTreeSet::new(),
         tx: tx.clone(),
@@ -441,6 +451,8 @@ struct Daemon {
     vars: Vars,
     /// The last refused variable change, logged once until the message changes.
     var_error: Option<String>,
+    /// Keys showing their error face (a failed `http` request) until the given time.
+    key_errors: HashMap<ControlId, Instant>,
     /// Background sources over the cap, logged once each time the list changes.
     background_over: BTreeSet<SourceKey>,
     /// Decks to redraw at the end of this tick (variable changes).
@@ -526,6 +538,7 @@ impl Daemon {
             self.next_scan = now + scan_interval(self.hotplug, !self.device_errors.is_empty());
         }
         self.tick_flash(now);
+        self.tick_key_errors(now);
         self.tick_idle(now);
         self.tick_animations(now);
         if !self.gestures.is_empty() {
@@ -612,6 +625,7 @@ impl Daemon {
                 Nav::To(target) => self.change_page(&serial, target),
                 Nav::Back => self.go_back(&serial),
                 Nav::Var(op) => self.key_var(&serial, &op),
+                Nav::Failed(id) => self.show_key_error(id),
             },
             Ev::Source { key, outcome } => {
                 // A stopped source can still deliver one late result: drop it.
@@ -1261,9 +1275,10 @@ impl Daemon {
                 render::blank_home_visual(i, &tail, &self.palette)
             } else {
                 let id: ControlId = (deck.serial.clone(), deck.page, "key", i);
+                let failed = self.key_errors.get(&id).is_some_and(|t| now < *t);
                 match self.controls.resolved.get(&id) {
                     None => render::key_visual(None, &self.states, None, &self.palette, false),
-                    Some(Err(_)) => {
+                    Some(r) if failed || r.is_err() => {
                         let k = page_cfg.and_then(|p| p.keys.get(&i.to_string()));
                         let title = k.and_then(|k| k.label.clone().or(k.use_block.clone()));
                         render::alarm_visual(title, &self.palette, false)
@@ -1798,6 +1813,12 @@ impl Daemon {
                 self.spawn_steps(serial, steps, SEQUENCE_TIMEOUT, refresh);
             }
             Action::Wait { .. } => log::warn!("wait is only valid inside a sequence"),
+            // One request per press, however many dial ticks.
+            Action::Http(h) => {
+                if let Some(step) = self.http_step(&h, cx) {
+                    self.spawn_steps(serial, vec![step], ACTION_TIMEOUT, refresh);
+                }
+            }
             Action::Set { .. } | Action::ToggleVar { .. } | Action::Add { .. } => {
                 match self.var_action(&action, cx, repeat) {
                     Some(Ok(op)) => self.key_var(serial, &op),
@@ -1856,6 +1877,11 @@ impl Daemon {
                     out.push(Step::Act(Box::new(plan)));
                 }
             }
+            Action::Http(h) => {
+                if let Some(step) = self.http_step(h, cx) {
+                    out.push(step);
+                }
+            }
             // Applied by the daemon when the worker reaches the step, after earlier waits.
             Action::Set { .. } | Action::ToggleVar { .. } | Action::Add { .. } => {
                 match self.var_action(action, cx, 1) {
@@ -1864,6 +1890,65 @@ impl Daemon {
                     None => {}
                 }
             }
+        }
+    }
+
+    /// An `http` action as a worker step: the url and body rendered with the control's inputs
+    /// (secret inputs render empty; resolve refuses them there anyway), headers left as
+    /// templates for the worker to fill with secrets. A block's action is held to the block's
+    /// hosts; one written in deck.json (a literal url) is not.
+    fn http_step(&self, h: &HttpAction, cx: &ActCx) -> Option<Step> {
+        let rc = self.controls.resolved.get(&cx.id)?.as_ref().ok()?;
+        let visible = controls::visible_inputs(&rc.inputs);
+        let empty = Value::Object(Default::default());
+        let scope = Scope {
+            state: &empty,
+            input: &visible,
+        };
+        let body = h.body.as_ref().map(|b| match b {
+            HttpBody::Json(v) => (render_json(v, &scope).to_string(), "application/json"),
+            HttpBody::Text(t) => (render_str(t, &scope), "text/plain; charset=utf-8"),
+        });
+        Some(Step::Http(Box::new(actions::HttpStep {
+            request: HttpRequest {
+                method: h.method,
+                url: render_str(&h.url, &scope),
+                hosts: (!h.from_deck).then(|| rc.hosts.clone()),
+                headers: h.headers.clone(),
+                inputs: rc.inputs.clone(),
+                body,
+                base_path: self.hub.base_path().to_os_string(),
+                resolver: self.hub.resolver(),
+            },
+            control: cx.id.clone(),
+        })))
+    }
+
+    /// Show a key's error face for [`ERROR_FACE_FOR`] after its `http` request failed. Only keys
+    /// have a face; a dial's failure is the log line alone.
+    fn show_key_error(&mut self, id: ControlId) {
+        if id.2 != "key" {
+            return;
+        }
+        let serial = id.0.clone();
+        self.key_errors.insert(id, Instant::now() + ERROR_FACE_FOR);
+        self.redraw_deck(&serial);
+    }
+
+    /// Take down error faces whose time is up.
+    fn tick_key_errors(&mut self, now: Instant) {
+        if self.key_errors.is_empty() {
+            return;
+        }
+        let ended: BTreeSet<String> = self
+            .key_errors
+            .iter()
+            .filter(|(_, t)| now >= **t)
+            .map(|(id, _)| id.0.clone())
+            .collect();
+        self.key_errors.retain(|_, t| now < *t);
+        for serial in ended {
+            self.redraw_deck(&serial);
         }
     }
 
@@ -2069,6 +2154,21 @@ impl Daemon {
             self.move_to(serial, next);
         }
         flipped
+    }
+}
+
+/// `v` with every string rendered as a template (object keys stay as written): an `http`
+/// action's JSON body.
+fn render_json(v: &Value, scope: &Scope) -> Value {
+    match v {
+        Value::String(s) => Value::String(render_str(s, scope)),
+        Value::Array(a) => Value::Array(a.iter().map(|x| render_json(x, scope)).collect()),
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, x)| (k.clone(), render_json(x, scope)))
+                .collect(),
+        ),
+        other => other.clone(),
     }
 }
 

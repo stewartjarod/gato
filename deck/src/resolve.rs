@@ -61,7 +61,7 @@ fn add_on(
 ) -> Result<(), String> {
     for (name, a) in on {
         kind.check_input(name)?;
-        r.on.insert(name.clone(), a.clone());
+        r.on.insert(name.clone(), deck_written(a.clone()));
     }
     Ok(())
 }
@@ -93,7 +93,63 @@ fn fixed(map: &mut BTreeMap<String, Slot>, slot: &str, v: &Option<String>) {
 
 fn put_on(on: &mut BTreeMap<String, Action>, name: &str, a: &Option<Action>) {
     if let Some(a) = a {
-        on.insert(name.into(), a.clone());
+        on.insert(name.into(), deck_written(a.clone()));
+    }
+}
+
+/// Mark the `http` actions inside an action written in deck.json: their url is literal (checked
+/// at load), so it is not held to a block's `hosts` (see [`crate::config::HttpAction`]).
+fn deck_written(a: Action) -> Action {
+    match a {
+        Action::Http(mut h) => {
+            h.from_deck = true;
+            Action::Http(h)
+        }
+        Action::Toggle { r#if, then, r#else } => Action::Toggle {
+            r#if,
+            then: Box::new(deck_written(*then)),
+            r#else: Box::new(deck_written(*r#else)),
+        },
+        Action::Sequence { steps } => Action::Sequence {
+            steps: steps.into_iter().map(deck_written).collect(),
+        },
+        other => other,
+    }
+}
+
+/// An `http` action's url and body never carry a secret input (they are not secret on the
+/// wire, in logs or in a server's access log); only headers may. Refused for the control.
+fn check_http_secrets(a: &Action, inputs: &BTreeMap<String, Value>) -> Result<(), String> {
+    let secret_in = |what: &str, tpl: &str| -> Result<(), String> {
+        let paths = crate::template::placeholder_paths(tpl).unwrap_or_default();
+        for p in paths {
+            let name = p.strip_prefix("input.").unwrap_or(&p);
+            let name = name.split(['|', '.']).next().unwrap_or(name);
+            if inputs
+                .get(name)
+                .is_some_and(|v| crate::secrets::secret_name(v).is_some())
+            {
+                return Err(format!(
+                    "http '{what}' may not use the secret input '{name}' (secrets go in headers)"
+                ));
+            }
+        }
+        Ok(())
+    };
+    match a {
+        Action::Http(h) => {
+            secret_in("url", &h.url)?;
+            for tpl in h.body.iter().flat_map(|b| b.templates()) {
+                secret_in("body", tpl)?;
+            }
+            Ok(())
+        }
+        Action::Toggle { then, r#else, .. } => {
+            check_http_secrets(then, inputs)?;
+            check_http_secrets(r#else, inputs)
+        }
+        Action::Sequence { steps } => steps.iter().try_for_each(|s| check_http_secrets(s, inputs)),
+        _ => Ok(()),
     }
 }
 
@@ -192,6 +248,12 @@ fn has_block_action(a: &Action) -> bool {
 
 /// A `block` action needs a script to run (Ruling R4); without one the control is an error.
 fn check_block_actions(r: ResolvedControl) -> Resolved {
+    for (event, a) in &r.on {
+        check_http_secrets(a, &r.inputs).map_err(|e| match &r.block {
+            Some(name) => format!("block {name}: on '{event}': {e}"),
+            None => format!("on '{event}': {e}"),
+        })?;
+    }
     if r.act.is_none() && r.on.values().any(has_block_action) {
         return Err(match &r.block {
             Some(name) => format!(
@@ -331,6 +393,78 @@ mod tests {
         }
         let e = resolve_key(&lan_key(json!("secret:ha")), &store).unwrap_err();
         assert!(e.contains("cannot be a secret"), "{e}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn http(v: Value) -> Action {
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn from_deck(a: &Action) -> Option<bool> {
+        match a {
+            Action::Http(h) => Some(h.from_deck),
+            Action::Sequence { steps } => from_deck(&steps[0]),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn http_actions_know_where_they_were_written() {
+        let (store, root) = one_block(
+            "http-origin",
+            json!({"inputs": {"host": {"type": "string", "required": true},
+                              "token": {"type": "string"}},
+                   "hosts": ["{input.host}"],
+                   "on": {"press": {"type": "http", "method": "POST",
+                                    "url": "http://{input.host}/x",
+                                    "headers": {"Authorization": "Bearer {input.token}"}}}}),
+        );
+        let inline = KeyCfg {
+            action: Some(http(json!({"type": "sequence", "steps": [
+                {"type": "http", "method": "POST", "url": "https://hooks.example.org/x"}]}))),
+            ..Default::default()
+        };
+        assert_eq!(
+            from_deck(&resolve_key(&inline, &store).unwrap().on["press"]),
+            Some(true)
+        );
+        let mut k = lan_key(json!("ha.local"));
+        k.with.insert("token".into(), json!("secret:ha"));
+        let r = resolve_key(&k, &store).unwrap();
+        assert_eq!(
+            from_deck(&r.on["press"]),
+            Some(false),
+            "a secret in a header is fine"
+        );
+        k.on.insert(
+            "hold".into(),
+            http(json!({"type": "http", "method": "PUT", "url": "https://hooks.example.org/y"})),
+        );
+        let r = resolve_key(&k, &store).unwrap();
+        assert_eq!(from_deck(&r.on["hold"]), Some(true));
+        assert_eq!(from_deck(&r.on["press"]), Some(false));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn http_urls_and_bodies_may_not_use_secret_inputs() {
+        let (store, root) = one_block(
+            "http-secret",
+            json!({"inputs": {"host": {"type": "string", "required": true},
+                              "token": {"type": "string"}},
+                   "hosts": ["{input.host}"],
+                   "on": {"press": {"type": "http", "method": "POST",
+                                    "url": "http://{input.host}/x?t={input.token}"},
+                          "hold": {"type": "http", "method": "POST", "url": "http://{input.host}/x",
+                                   "body": {"t": "{input.token}"}}}}),
+        );
+        let mut k = lan_key(json!("ha.local"));
+        assert!(resolve_key(&k, &store).is_ok(), "a plain token is fine");
+        k.with.insert("token".into(), json!("secret:ha"));
+        assert_eq!(
+            resolve_key(&k, &store).unwrap_err(),
+            "block lan: on 'hold': http 'body' may not use the secret input 'token' (secrets go in headers)"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

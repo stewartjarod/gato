@@ -367,12 +367,21 @@ pub fn run_live(run: &str, every: u64) -> LiveOutcome {
     crate::sources::program::run_inline(run, every)
 }
 
-/// A page move or variable change a sequence step asks the daemon to make (in step order).
+/// A page move or variable change a sequence step asks the daemon to make (in step order), or
+/// a failed `http` request whose control shows the error face for a moment.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Nav {
     To(PageTarget),
     Back,
     Var(crate::vars::VarOp),
+    Failed(crate::controls::ControlId),
+}
+
+/// An `http` action step: the request and the control that sent it.
+#[derive(Debug)]
+pub struct HttpStep {
+    pub request: crate::sources::http::HttpRequest,
+    pub control: crate::controls::ControlId,
 }
 
 /// One prepared step of an action run off the daemon thread: templates already rendered and
@@ -382,6 +391,8 @@ pub enum Step {
     /// A block's own script; its secrets are looked up when it runs.
     Act(Box<Plan>),
     Wait(Duration),
+    /// An `http` request; a failure or a status outside 2xx comes back as [`Nav::Failed`].
+    Http(Box<HttpStep>),
     /// Applied by the daemon (`nav` in [`run_steps`]), never by the worker: page moves and
     /// variable changes.
     Nav(Nav),
@@ -402,6 +413,7 @@ pub fn run_steps(steps: Vec<Step>, cap: Duration, secrets: &Secrets, nav: impl F
             Step::Wait(d) => thread::sleep(d.min(left)),
             Step::Nav(n) => nav(n),
             Step::Run(mut cmd) => run_step(&mut cmd, left),
+            Step::Http(step) => run_http(*step, deadline, secrets, &nav),
             Step::Act(plan) => match plan.command(secrets) {
                 Ok(mut cmd) => {
                     // Secret lookups may have used up the rest of the cap.
@@ -414,6 +426,23 @@ pub fn run_steps(steps: Vec<Step>, cap: Duration, secrets: &Secrets, nav: impl F
                 }
                 Err(e) => log::warn!("block action not run: {e}"),
             },
+        }
+    }
+}
+
+/// Send an `http` step's request and report a failure: a log line with the host and the status
+/// or reason (never the path, query, headers or body), and [`Nav::Failed`] for the error face.
+fn run_http(step: HttpStep, deadline: Instant, secrets: &Secrets, nav: &impl Fn(Nav)) {
+    let host = step.request.host();
+    match step.request.send(secrets, deadline) {
+        Ok(code) if (200..300).contains(&code) => {}
+        Ok(code) => {
+            log::warn!("http action to {host}: status {code}");
+            nav(Nav::Failed(step.control));
+        }
+        Err(e) => {
+            log::warn!("http action to {host} failed: {e}");
+            nav(Nav::Failed(step.control));
         }
     }
 }

@@ -22,7 +22,7 @@ use crate::actions::{run_bounded_input, size_text};
 use crate::lan::Resolver;
 use crate::paths;
 use crate::render::LiveOutcome;
-use crate::scope::{check_url, CheckedUrl};
+use crate::scope::{check_url, parse_url, CheckedUrl};
 use crate::secrets::{secret_name, Secrets};
 use crate::template::{render_str, Scope};
 use serde_json::{Map, Value};
@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const BODY_CAP: usize = 256 * 1024;
 pub const TIMEOUT: Duration = Duration::from_secs(5);
@@ -365,6 +365,95 @@ impl HttpPlan {
             Value::Object(_) => picked.clone(),
             other => Value::Object(Map::from_iter([("value".to_string(), other.clone())])),
         })
+    }
+}
+
+/// An `http` action's request: rendered on the daemon thread (secrets still placeholders), sent
+/// on a worker by [`HttpRequest::send`].
+#[derive(Debug)]
+pub struct HttpRequest {
+    /// `POST` or `PUT`.
+    pub method: &'static str,
+    /// Rendered, not yet checked.
+    pub url: String,
+    /// The block's hosts the url must use; `None` for a url written out in deck.json, which may
+    /// reach any https host, or a LAN host over plain http.
+    pub hosts: Option<Vec<String>>,
+    /// Name and template; secrets are resolved right before the request.
+    pub headers: Vec<(String, String)>,
+    /// The control's inputs as written (secrets still placeholders).
+    pub inputs: BTreeMap<String, Value>,
+    /// The rendered body and its default `Content-Type`.
+    pub body: Option<(String, &'static str)>,
+    pub base_path: OsString,
+    pub resolver: Resolver,
+}
+
+/// The reason in a URL check error, without the URL (log lines name the host, never the path).
+fn reason(e: String) -> String {
+    match e.split_once(": ") {
+        Some((_, r)) => r.to_string(),
+        None => e,
+    }
+}
+
+impl HttpRequest {
+    /// The url's host for log lines (`?` when it does not parse).
+    pub fn host(&self) -> String {
+        parse_url(&self.url).map_or_else(|_| "?".into(), |c| c.host)
+    }
+
+    /// Send the request (blocking, on a worker) and return the response status; the response
+    /// itself is read up to [`RESPONSE_CAP`] and thrown away. Errors never contain the url's path
+    /// or query. `deadline` bounds the whole send (secret and name lookups included); curl gets
+    /// at most [`TIMEOUT`].
+    pub fn send(&self, secrets: &Secrets, deadline: Instant) -> Result<u16, String> {
+        let url = match &self.hosts {
+            Some(hosts) => check_url(&self.url, hosts),
+            None => parse_url(&self.url),
+        }
+        .map_err(reason)?;
+        let mut opts = lan_opts(&url, &self.resolver)?;
+        let mut headers = resolve_headers(&self.headers, &self.inputs, secrets)?;
+        opts.request = Some(self.method);
+        match &self.body {
+            Some((text, kind)) => {
+                if text.len() > MAX_REQUEST_BODY {
+                    return Err(format!("body over {}", size_text(MAX_REQUEST_BODY)));
+                }
+                if !headers
+                    .iter()
+                    .any(|(n, _)| n.eq_ignore_ascii_case("content-type"))
+                {
+                    headers.push(("Content-Type".into(), kind.to_string()));
+                }
+                opts.data = Some(text.clone());
+            }
+            None => opts.data = Some(String::new()),
+        }
+        let config = curl_config_with(&url, &headers, &opts)?;
+        let extra = ["-o", "/dev/null", "-w", "%{http_code}"].map(std::ffi::OsStr::new);
+        let mut cmd = curl_command_inner(&self.base_path, &url, RESPONSE_CAP, &extra, false)?;
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err("timed out".into());
+        }
+        let out = run_bounded_input(
+            &mut cmd,
+            left.min(TIMEOUT + Duration::from_secs(1)),
+            64,
+            None,
+            Some(config),
+        )?;
+        if out.timed_out {
+            return Err("timed out".into());
+        }
+        // `%{http_code}` is `000` when no response came; a response over the cap (exit 63)
+        // still has its status.
+        match out.stdout.trim().parse::<u16>() {
+            Ok(code) if code >= 100 => Ok(code),
+            _ => Err(curl_error(out.status.and_then(|s| s.code()), RESPONSE_CAP)),
+        }
     }
 }
 
