@@ -299,7 +299,7 @@ mod tests {
 
     #[test]
     fn reads_refuse_fifos_and_big_files() {
-        let dir = crate::testutil::unit_tmp("file-read");
+        let dir = crate::testutil::scoped_tmp("file-read");
         let ok = dir.join("ok.txt");
         std::fs::write(&ok, "x").unwrap();
         assert_eq!(read(&ok, None).unwrap(), "x");
@@ -311,7 +311,13 @@ mod tests {
         let big = dir.join("big");
         std::fs::write(&big, vec![b'a'; FILE_CAP + 1]).unwrap();
         assert!(read(&big, None).unwrap_err().contains("64 KiB"));
-        // A watch that fails on a fresh watcher leaves no watcher behind.
+        // A watch that fails on a fresh watcher leaves no watcher behind. Needs a folder the
+        // watcher cannot read, which root (a CI container) can always read: skipped there.
+        // SAFETY: plain libc call.
+        if unsafe { libc::geteuid() } == 0 {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
         let locked = dir.join("locked");
         std::fs::create_dir(&locked).unwrap();
         use std::os::unix::fs::PermissionsExt;

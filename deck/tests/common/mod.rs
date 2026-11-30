@@ -42,13 +42,14 @@ pub fn fresh_tmp(prefix: &str) -> TestDir {
     }
 }
 
-/// A fresh folder under `CARGO_TARGET_TMPDIR` (inside the checkout, so under `$HOME`), for a
-/// test whose file must sit where the daemon's file scope allows. Never bind a socket here: the
-/// path can be too long.
+/// A fresh folder for a test whose file must sit where the daemon's file scope allows (inside
+/// `$HOME` or `$XDG_RUNTIME_DIR`): under `CARGO_TARGET_TMPDIR` when the checkout is inside one of
+/// them. Otherwise (a CI container checks out under `/__w`, outside `$HOME`) under
+/// `$XDG_RUNTIME_DIR`, or, only when `CI` is set, under `$HOME`. Keep in step with
+/// `testutil::scoped_base`. Never bind a socket here: the path can be too long.
 pub fn home_tmp(prefix: &str) -> TestDir {
     static N: AtomicU64 = AtomicU64::new(0);
-    let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    std::fs::create_dir_all(base).unwrap();
+    let base = scoped_base(Path::new(env!("CARGO_TARGET_TMPDIR")));
     loop {
         let n = N.fetch_add(1, Ordering::SeqCst);
         let dir = base.join(format!("{prefix}{}-{n}", std::process::id()));
@@ -58,6 +59,35 @@ pub fn home_tmp(prefix: &str) -> TestDir {
             Err(e) => panic!("{}: {e}", dir.display()),
         }
     }
+}
+
+fn scoped_base(preferred: &Path) -> PathBuf {
+    std::fs::create_dir_all(preferred).unwrap();
+    let var = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let (home, runtime) = (var("HOME"), var("XDG_RUNTIME_DIR"));
+    let here = std::fs::canonicalize(preferred).unwrap();
+    let inside = [&home, &runtime]
+        .into_iter()
+        .flatten()
+        .filter_map(|r| std::fs::canonicalize(r).ok())
+        .any(|r| r != Path::new("/") && here.starts_with(r));
+    if inside {
+        return preferred.to_path_buf();
+    }
+    let base = match (runtime.filter(|r| r.is_dir()), home) {
+        (Some(r), _) => r.join("gato-deck-scoped-tmp"),
+        (None, Some(h)) if std::env::var_os("CI").is_some() => h.join("gato-deck-scoped-tmp"),
+        _ => panic!(
+            "{} is outside $HOME and $XDG_RUNTIME_DIR, and XDG_RUNTIME_DIR is not set",
+            preferred.display()
+        ),
+    };
+    std::fs::create_dir_all(&base).unwrap();
+    base
 }
 
 /// A test's temp folder, removed (with everything in it) when the test ends, pass or fail.

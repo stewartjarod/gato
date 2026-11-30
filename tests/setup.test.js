@@ -276,8 +276,11 @@ test("udev: --yes shows a private copy, then installs that same copy with pkexec
 
 test("udev: the rule lists Stream Deck product ids only, from the crate the daemon uses (L8, H3)", () => {
   const rule = fs.readFileSync(RULES_SRC, "utf8")
-  const crate = fs.readdirSync(path.join(os.homedir(), ".cargo/registry/src"), { withFileTypes: true })
-    .flatMap((d) => (d.isDirectory() ? fs.readdirSync(path.join(os.homedir(), ".cargo/registry/src", d.name)).filter((n) => n.startsWith("elgato-streamdeck-0.14")).map((n) => path.join(os.homedir(), ".cargo/registry/src", d.name, n, "src/info.rs")) : []))
+  // The crate source is only there after a cargo build on this machine (not in a clean CI container):
+  // then only the hard-coded list below is checked.
+  const registry = path.join(process.env.CARGO_HOME || path.join(os.homedir(), ".cargo"), "registry/src")
+  const crate = (fs.existsSync(registry) ? fs.readdirSync(registry, { withFileTypes: true }) : [])
+    .flatMap((d) => (d.isDirectory() ? fs.readdirSync(path.join(registry, d.name)).filter((n) => n.startsWith("elgato-streamdeck-0.14")).map((n) => path.join(registry, d.name, n, "src/info.rs")) : []))
   const matches = rule.match(/ATTRS\{idProduct\}=="([0-9a-f|]+)"/g) || []
   assert.ok(matches.length >= 2, "usb and hidraw lines are both narrowed by product")
   const ids = new Set(matches.flatMap((m) => m.match(/"([^"]+)"/)[1].split("|")))

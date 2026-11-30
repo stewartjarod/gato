@@ -41,7 +41,9 @@ jobs:
         omarchy_ref: [default, v4.0.4]
     steps:
       - name: Tools
-        run: pacman -Syu --noconfirm --needed git nodejs jq qt6-declarative python
+        # diffutils: setup.sh and bin/gato-prompter-fix use cmp/diff (on a real system mkinitcpio pulls it in).
+        # qt6-multimedia: CameraPreview.qml imports QtMultimedia.
+        run: pacman -Syu --noconfirm --needed git nodejs jq qt6-declarative qt6-multimedia python diffutils
       - uses: actions/checkout@v4
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Fetch Omarchy ${{ matrix.omarchy_ref }} Commons
