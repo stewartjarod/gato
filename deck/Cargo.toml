@@ -1,6 +1,6 @@
 [package]
 name = "gato-deck"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 description = "Gato Stream Deck daemon: drives Elgato Stream Decks for the Gato Omarchy plugin"
