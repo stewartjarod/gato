@@ -680,3 +680,18 @@ fn of_two_streams_on_one_id_only_the_claim_holder_flips_and_notifies() {
     );
     assert!(!claim.exists());
 }
+
+#[test]
+fn a_press_clears_stale_claim_files() {
+    let t = fresh_tmp("tl");
+    // A claim a killed stream left behind, for a run long gone.
+    let stale = t.join("gato-timer-k.end-12345");
+    std::fs::write(&stale, "").unwrap();
+    let other = t.join("gato-timer-kk.end-12345");
+    std::fs::write(&other, "").unwrap();
+    press(&t, "k", "press", "5");
+    assert!(!stale.exists(), "a new state clears old claims");
+    assert!(other.exists(), "another id's claim is left alone");
+    press(&t, "k", "reset", "5");
+    assert!(state_file(&t, "k").exists());
+}

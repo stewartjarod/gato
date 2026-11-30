@@ -11,7 +11,8 @@
 # only while shown). A timer that ran out while its stream was not running just shows Done when it
 # runs again, and one that is more than 10 s overdue never notifies (a stale flip hours later is
 # noise). Two keys given the same id run two streams; a claim file made with noclobber
-# (gato-timer-<id>.end-<end>, removed right after) lets only one of them flip to done and notify.
+# (gato-timer-<id>.end-<end>, removed right after, and by any press) lets only one of them flip to done
+# and notify.
 # <end> is on the /proc/uptime clock (counts suspend, ignores clock changes).
 umask 077
 dir=${XDG_RUNTIME_DIR:-}
@@ -118,6 +119,8 @@ case $1 in
           paused) put running $(($(now) + arg)) ;;
         esac ;;
     esac
+    # A new state: claims left by a stream killed mid-flip are for runs that are over.
+    rm -f -- "$file".end-*
     ;;
   *)
     while :; do

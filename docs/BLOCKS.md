@@ -590,7 +590,7 @@ the state lives in `$XDG_RUNTIME_DIR/gato-timer-$GATO_CONTROL`; keys given the s
 It keeps running while the key is on any page of a connected deck and notifies once (`notify-send`) when it reaches
 zero; past the cap of 8 background sources it runs only while shown, and then shows `Done` (urgent) when you come
 back. A timer more than about 10 seconds overdue never notifies. Two keys on one `id` run two streams; a claim file
-made with noclobber (`gato-timer-<id>.end-<end>`, removed right after) lets only one of them flip to done and notify.
+made with noclobber (`gato-timer-<id>.end-<end>`, removed right after and by the next press) lets only one of them flip to done and notify.
 Without a runtime directory the key shows `No dir`. `sound` keeps its pid file in the same directory.
 
 Registry notes, OBS (`obs-scene`, `obs-record`, `obs-stream`, `obs-mute`): every one takes `host` (default `127.0.0.1`),
