@@ -295,6 +295,67 @@
       ]
     },
     {
+      "name": "system-stats",
+      "description": "One system metric on a key: CPU load, memory use or CPU temperature, with a bar.",
+      "controls": [
+        "key",
+        "strip"
+      ],
+      "tags": [
+        "cpu",
+        "memory",
+        "ram",
+        "temperature",
+        "monitor",
+        "system"
+      ],
+      "behaviors": [
+        "program"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "6cb2b9e9bc2de0550bc0723ec74ac658ed7f6da154a83806c3700ff666658fa0"
+        },
+        {
+          "path": "stats.sh",
+          "sha256": "3a707501c732e712f1b74de800e44c53230db1ddeef80d8c3c662f560aac2b80"
+        }
+      ]
+    },
+    {
+      "name": "timer",
+      "description": "Countdown timer (a pomodoro by default): press starts or pauses, hold resets, shows done at zero.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "timer",
+        "pomodoro",
+        "countdown",
+        "focus"
+      ],
+      "behaviors": [
+        "program"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "fedd1121eb4fb8fecd05bd4a7666a4652b09cb194b0fae9e1e54a4ef53f3f23e"
+        },
+        {
+          "path": "timer.sh",
+          "sha256": "69ed0dc57a8c0e95c36739488a8f44d760d7f86aeb147eb7896d8bba11bfff18"
+        }
+      ]
+    },
+    {
       "name": "volume",
       "description": "Output or input volume dial with mute on press.",
       "controls": [
@@ -318,6 +379,33 @@
         {
           "path": "block.json",
           "sha256": "42aa4e49815139134fbf8cdf69eba029e1d32cc4cf211f1dc53a22b680d47ec0"
+        }
+      ]
+    },
+    {
+      "name": "weather",
+      "description": "Current temperature and a short condition word for a latitude and longitude (Open-Meteo, no key).",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "weather",
+        "temperature",
+        "forecast",
+        "open-meteo"
+      ],
+      "behaviors": [
+        "http"
+      ],
+      "hosts": [
+        "api.open-meteo.com"
+      ],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "6ba434f8c17ca0181f5f91c2092b6d4d9c1265506ad123c3cc643a92b6b1bcfc"
         }
       ]
     }

@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "name": "timer",
+  "description": "Countdown timer (a pomodoro by default): press starts or pauses, hold resets, shows done at zero.",
+  "controls": ["key"],
+  "inputs": {
+    "minutes": { "type": "number", "default": 25, "description": "length in whole minutes, 1 to 99" },
+    "label": { "type": "string", "default": "Timer", "description": "short name shown above the time" },
+    "id": {
+      "type": "string",
+      "default": "default",
+      "description": "give each timer key its own id (a-z, 0-9, -) so they do not share one clock"
+    }
+  },
+  "state": { "use": "program", "run": "./timer.sh", "mode": "stream" },
+  "act": "./timer.sh",
+  "render": {
+    "title": "{input.label}",
+    "value": "{state.text}",
+    "color": {
+      "when": [
+        { "if": "state.status == 'done'", "then": "urgent" },
+        { "if": "state.status == 'running'", "then": "accent" }
+      ],
+      "else": "muted"
+    }
+  },
+  "on": {
+    "press": { "type": "block" },
+    "hold": { "type": "block", "input": "reset" }
+  },
+  "tags": ["timer", "pomodoro", "countdown", "focus"]
+}

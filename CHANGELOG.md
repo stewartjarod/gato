@@ -7,7 +7,7 @@ All notable changes to this plugin are listed here. The format follows
 ## [Unreleased]
 
 ### Added
-- **registry:** blocks `launch`, `open-url`, `media-control`, `audio-output`, `sound` and `screenshot`
+- **registry:** blocks `launch`, `open-url`, `media-control`, `audio-output`, `sound`, `screenshot`, `system-stats`, `timer` and `weather`
 
 ## [0.3.0] - 2026-11-30
 
