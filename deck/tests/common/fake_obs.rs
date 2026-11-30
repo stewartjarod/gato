@@ -26,6 +26,8 @@ pub enum Mode {
     Huge,
     /// Says hello, identifies, then sends events as fast as it can.
     Flood,
+    /// Says hello and identifies, then never answers a request.
+    Mute,
 }
 
 /// What the fake OBS reports, and what it saw.
@@ -278,7 +280,7 @@ fn session(
             pushed += 1;
         }
         if let Some(req) = recv(&mut ws, frames)? {
-            if req["op"] != 6 {
+            if req["op"] != 6 || mode == Mode::Mute {
                 continue;
             }
             let d = &req["d"];

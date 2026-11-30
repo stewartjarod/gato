@@ -450,6 +450,30 @@ fn a_server_that_never_says_hello_is_dropped_and_retried() {
 }
 
 #[test]
+fn a_server_that_stops_answering_requests_is_dropped_and_retried() {
+    capture_logs();
+    let dir = temp_dir();
+    let fake = Fake::start(Mode::Mute, None);
+    let (_hub, _rx) = start(
+        &dir,
+        obs_spec(json!({"port": fake.port.to_string()}), json!({})),
+        None,
+    );
+    wait_until("a retry", Duration::from_secs(15), || {
+        fake.accepts().len() >= 2
+    });
+    let at = fake.accepts();
+    let gap = at[1] - at[0];
+    assert!(
+        gap >= Duration::from_secs(10) && gap < Duration::from_secs(13),
+        "request deadline plus 1 s: {gap:?}"
+    );
+    assert!(logs_about(fake.port)
+        .iter()
+        .any(|l| l.contains("stopped answering requests")));
+}
+
+#[test]
 fn a_huge_frame_drops_the_connection_and_it_backs_off() {
     capture_logs();
     let dir = temp_dir();
