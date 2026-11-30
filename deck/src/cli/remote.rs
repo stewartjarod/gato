@@ -789,6 +789,14 @@ fn confirmation(
         Value::Array(file_entries(item_dir, index_item)?),
     );
     c.insert("hosts".into(), json!(derived.hosts));
+    c.insert(
+        "hosts_described".into(),
+        json!(derived
+            .hosts
+            .iter()
+            .map(|h| crate::lan::describe_host(h))
+            .collect::<Vec<_>>()),
+    );
     c.insert("paths".into(), json!(derived.paths));
     c.insert(
         "paths_described".into(),
@@ -855,7 +863,10 @@ pub fn confirmation_text(c: &Value) -> String {
             notes.join(", ")
         ));
     }
-    t.push_str(&format!("  hosts:     {}\n", list_or_none(&c["hosts"])));
+    t.push_str(&format!(
+        "  hosts:     {}\n",
+        list_or_none(&c["hosts_described"])
+    ));
     t.push_str(&format!(
         "  paths:     {}\n",
         list_or_none(&c["paths_described"])

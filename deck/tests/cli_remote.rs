@@ -467,6 +467,45 @@ fn templated_paths_are_described_not_shown_as_a_literal_path() {
     assert_eq!(v["paths_described"], json!([phrase]));
 }
 
+#[test]
+fn input_bound_hosts_are_described_as_a_host_on_your_network() {
+    let tmp = Tmp::new();
+    let repo = Repo::new(&tmp, "acme/lan");
+    let item = repo.work.join("lan-hook");
+    std::fs::create_dir_all(&item).unwrap();
+    std::fs::write(
+        item.join("block.json"),
+        r#"{"schema":1,"name":"lan-hook","description":"d","controls":["key"],
+            "inputs":{"host":{"type":"string","required":true}},
+            "hosts":["{input.host}","api.example.org"],
+            "on":{"press":{"type":"http","method":"POST","url":"http://{input.host}:8123/api"}}}"#,
+    )
+    .unwrap();
+    repo.build_index();
+    repo.commit(&tmp);
+    let phrase = "a host you choose on your network (input `host`)";
+    let (code, text, _) = gato(&tmp, &["add", "acme/lan#lan-hook"]);
+    assert_eq!(code, 3, "{text}");
+    assert!(
+        text.contains(&format!("hosts:     {phrase}, api.example.org")),
+        "{text}"
+    );
+    assert!(!text.contains("{input.host}, "), "{text}");
+    let (_, out, _) = gato(&tmp, &["add", "acme/lan#lan-hook", "--json"]);
+    let c = &json_of(&out)["confirm"];
+    assert_eq!(c["hosts"], json!(["{input.host}", "api.example.org"]));
+    assert_eq!(c["hosts_described"], json!([phrase, "api.example.org"]));
+    // gato info says the same; --json keeps the raw entries, as in the index.
+    let reg = [("GATO_REGISTRY", repo.work.to_str().unwrap())];
+    let (code, text, _) = gato_with(&tmp, &["info", "lan-hook"], &reg);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains(phrase), "{text}");
+    let (_, out, _) = gato_with(&tmp, &["info", "lan-hook", "--json"], &reg);
+    let v = json_of(&out);
+    assert_eq!(v["hosts"], json!(["{input.host}", "api.example.org"]));
+    assert_eq!(v["hosts_described"], json!([phrase, "api.example.org"]));
+}
+
 /// A repo `acme/bad` whose item `bad` is built by `setup`; returns the refusal's output.
 fn refused(setup: impl FnOnce(&Path)) -> String {
     let tmp = Tmp::new();

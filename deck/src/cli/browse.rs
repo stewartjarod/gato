@@ -213,6 +213,7 @@ pub fn run_info(ctx: &Ctx, mut args: Args) -> Result<(), CliError> {
         "inputs": inputs_json(&def),
         "behaviors": item.behaviors,
         "hosts": item.hosts,
+        "hosts_described": item.hosts.iter().map(|h| crate::lan::describe_host(h)).collect::<Vec<_>>(),
         "paths": item.paths,
         "paths_described": item.paths.iter().map(|p| registry::describe_path(p, &item.behaviors)).collect::<Vec<_>>(),
         "requires": item.requires,
@@ -251,7 +252,7 @@ fn print_info(doc: &Value) {
     say!("  controls:  {}", list(&doc["controls"]));
     say!("  tags:      {}", list(&doc["tags"]));
     say!("  behaviors: {}", list(&doc["behaviors"]));
-    say!("  hosts:     {}", list(&doc["hosts"]));
+    say!("  hosts:     {}", list(&doc["hosts_described"]));
     say!("  paths:     {}", list(&doc["paths_described"]));
     say!(
         "  requires:  {}{}",
