@@ -268,13 +268,13 @@ against their spec, and an input a block does not declare is rejected.
 
 | `use` | Params | `state` |
 |---|---|---|
-| `program` | `run` (required), `args` (list of templates), `mode` `poll` (default) or `stream`, `every` (seconds, default 60, at least 1), `shell` (default false) | the JSON object the program printed |
+| `program` | `run` (required), `args` (list of templates), `mode` `poll` (default) or `stream`, `every` (seconds, default 60, at least 1), `shell` (default false), `per_control` (default false: one source per control, with `GATO_CONTROL`) | the JSON object the program printed |
 | `pipewire` | `target`: `sink` (default), `source` or a `node.name` | `volume` (0-100), `muted`, `name` |
 | `mpris` | `player`: `active` (default) or a bus-name suffix such as `spotify` | `title`, `artist`, `album`, `status`, `art` (a cached local image file), `position` and `length` (whole seconds), `player`; no player gives `{"status":"Stopped"}` |
 | `hyprland` | `event` (required), `field` | `activewindow`: `class`, `title`; `workspace`: `workspace`; any other event: `event`, `data`. With `field`, that field plus `value` |
 | `file` | `path` (template), `format` `json` (default), `kv` or `text` | the parsed contents (`text`: `{"text": …}`; a non-object JSON value: `{"value": …}`); dotted keys such as `a.b` are also nested |
 | `http` | `url` (template), `path` (dot path into the JSON), `every` (default 60, at least 10), `headers` (name to template) | the JSON object at `path` (anything else: `{"value": …}`) |
-| `clock` | `format` (default `%H:%M`), `date` (default `%a %d %b`); a strftime subset: `%H %M %S %I %p %a %b %d %Y %%` | `time`, `date` |
+| `clock` | `format` (default `%H:%M`), `date` (default `%a %d %b`); a strftime subset: `%H %M %S %I %p %a %b %d %Y %%`; `tz` (template; an IANA zone from `/usr/share/zoneinfo`, default local time) | `time`, `date` |
 | `gato` | `key`, a native state key pushed by the shell | `{"value": <pushed value>}` (the daemon reads its pushed states; there is no process) |
 
 Rules a block author must know:
@@ -283,6 +283,11 @@ Rules a block author must know:
   `shell: true`, `run` is an `sh -c` line that may use `{{` but no placeholder, and `args` is not allowed.
   Scripts run with cwd = the block folder, `PATH` = the daemon's plus `~/.local/bin`, and every input in
   `GATO_INPUT_<NAME>` (upper case, `-` becomes `_`).
+- **`GATO_CONTROL`** = `<serial>:<page-index>:<kind>:<index>` (page and index from 0, kind `key`, `dial`, `strip` or
+  `pedal`), stable while the deck layout is unchanged (reordering pages renumbers it). Act scripts always get it. A
+  `program` source gets it only with `per_control: true`, which also adds it to the source's identity, so each control
+  runs its own source; without the flag identical `(block, inputs)` controls keep sharing one source and no control id is
+  set (a shared source has no single control).
 - `poll` prints one JSON object (at most 64 KiB) and has a deadline of min(every, 20) s. `stream` keeps running and
   prints one JSON object per line (at most 16 KiB per line); it has no deadline and restarts when it ends or floods,
   after 1 s doubling to 5 min (reset after a 60 s run). Output over a cap, or that is not a JSON object, is an error
@@ -315,6 +320,14 @@ Rules a block author must know:
   `localhost6`, LAN names), or from `*.localhost` or `*.local`; names are not resolved.
   Either way the image is at most 2 MiB, must start with a PNG or JPEG signature, and its header must say at most
   1024 x 1024 pixels (checked before anything is cached or decoded).
+- **Clock zones.** `tz` must be `[A-Za-z0-9_+-]` segments joined by `/` (no empty, `.` or `..` segment, not absolute,
+  at most 128 bytes), resolve after symlinks to a regular file inside `/usr/share/zoneinfo`, be at most 256 KiB and be
+  TZif. The daemon reads the file itself (transitions plus the POSIX footer); it never sets `TZ`. A bad zone is the `!` face.
+- **URL icons.** `url:<https url>` (templated) is shown only from the art cache and fetched under the cover-art rules
+  above (https, public hosts only, 2 MiB, PNG/JPEG, at most 1024 x 1024, 5 s, no redirects), off the daemon thread: at
+  most 4 downloads at once, one per URL, a failed URL retried after 5 minutes. Until it is cached, the next `|` candidate
+  shows. `deck.json` accepts `url:` (v2) only on a key that uses a block; a `url:` without a placeholder must start
+  `https://`.
 - **Icons.** Every icon file is opened with `O_NONBLOCK` and must be a regular file (`fstat`), so a FIFO is skipped, never
   waited on. Decoding is capped at 2048 x 2048 pixels and 64 MiB of memory; an SVG file at 4 MiB. A `file:` path that a
   block provides (fixed in `render` or templated from state, e.g. `file:{state.art}`) must be in the art cache or pass the
@@ -322,14 +335,16 @@ Rules a block author must know:
   still inside after symlinks. An `icon` typed in `deck.json` (inline or on a `use` key) keeps the v1 rule: any regular
   file. `asset:` needs version 2.
 
-**Render** (`render.<slot>`): `icon` (`glyph:X`, `file:PATH`, `asset:FILE` or candidates joined by `|`, the first that
+**Render** (`render.<slot>`): `icon` (`glyph:X`, `file:PATH`, `asset:FILE`, `url:https://…` or candidates joined by `|`, the first that
 exists wins),
 `title`, `value`, `caption` (one or two lines separated by `\n`), `band`, `bandColor`, `color` (key background),
 `progress` (a number 0-100, a bar along the bottom edge). Each slot is a fixed value, a template string, or a `when`
 list `{ "when": [ { "if": "<expr>", "then": <value> } ], "else": <value> }` (first true arm wins; a `then`/`else` string
 with `{` is a template). Expressions are a tiny fixed grammar: a field (`state.x`, `input.x`), a comparison
-(`== != < <= > >=`) against a literal (number, `'string'`, `true`, `false`, `null`), `and`, `or`, `not`, parentheses and
-truthiness. No functions, no loops. A missing field is falsy and fails every ordering comparison. Theme words (`accent`,
+(`== != < <= > >=`) against a literal (number, `'string'`, `true`, `false`, `null`) or another field
+(`state.workspace == input.n`), `and`, `or`, `not`, parentheses and truthiness; at most 1024 bytes and 32 levels deep.
+No functions, no loops. A missing field is falsy and fails every ordering comparison. Field against field: numbers or
+numeric strings on both sides compare as numbers, other scalars as text, null or missing only by `==`/`!=`. Theme words (`accent`,
 `muted`, `urgent`, `foreground`, `background`) resolve from the pushed palette. A block control draws only its slots; a
 v1 inline key draws exactly as before.
 
@@ -339,7 +354,7 @@ v1 inline key draws exactly as before.
   as a step. Nesting is at most 2 deep, the waits sum to at most 10 000 ms, and the whole sequence is killed at 10 s.
 - `back`: the page shown before the last page change on that deck (including a change made by auto page switching).
 - `block`: `{ "type": "block", "input": "<name>" }` runs the block's own script as `<script> act <input> [ticks]`
-  (cwd = the block folder, inputs in `GATO_INPUT_*`, no shell; `input` defaults to the input that fired, `ticks` is the dial
+  (cwd = the block folder, inputs in `GATO_INPUT_*`, the control in `GATO_CONTROL`, no shell; `input` defaults to the input that fired, `ticks` is the dial
   turn count). The script is the block's `act`; if there is none, a `program` state whose `run` is a literal relative path
   (not `shell`, no placeholders) is used; otherwise the control is a config error.
 `command`, `gato`, `hotkey` and `block` have a 10 s deadline; the whole process group is killed on timeout. A dial turn of N

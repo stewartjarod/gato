@@ -833,6 +833,7 @@ mod tests {
                 "http-json",
                 "mic-toggle",
                 "now-playing",
+                "per-control",
                 "volume"
             ]
         );

@@ -57,9 +57,19 @@ A slot is a fixed value, a template, or a `when` list:
 - Templates: `{state.a.b}`, `{input.x}`; filters `basename`, `upper`, `lower`, `round`, `pct` (0-100 rounded and clamped, no `%`),
   `default:'text'`. A missing field is an empty string. `{{` is a literal `{`. Any other placeholder (`${HOME}`, `{}`,
   `{ cmd; }`) or an unknown filter is a validation error: write `{{` for a literal brace.
-- Expressions: a field, a comparison (`== != < <= > >=`) with a literal, `and`, `or`, `not`, parentheses. Nothing else.
+- Expressions: a field, a comparison (`== != < <= > >=`) of a field with a literal or with another field
+  (`state.workspace == input.n`, `state.x > state.y`), `and`, `or`, `not`, parentheses. Nothing else; at most 1024 bytes
+  and 32 levels deep. Field with literal: numbers compare with numbers and strings with strings (`state.n == '3'` is false
+  for the number 3); a missing field equals only `null`. Field with field: when both sides are numbers or numeric strings
+  (`"10"`) they compare as numbers, other text, numbers and booleans compare as text, and a null or missing field is only
+  `==` another null or missing one (no `<`/`>`).
 - `caption` is one or two lines (`\n` between them). `progress` is 0-100. `icon` is `glyph:X` (a Nerd Font character),
-  `asset:FILE` (a file in the block folder: relative, no `..`) or `file:PATH`; `a|b` tries candidates in order. A block's
+  `asset:FILE` (a file in the block folder: relative, no `..`), `url:https://…` (an image downloaded through the cover-art
+  cache, templated, so `url:https://img.example.org/{state.id}.png|glyph:X` works) or `file:PATH`; `a|b` tries candidates in
+  order. A `url:` icon follows the cover-art rules: `https` from a public host only (no loopback, private, link-local or
+  `.local` addresses), at most 2 MiB, PNG or JPEG, at most 1024 × 1024 px, 5 s, no redirects. It is fetched in the
+  background; until it is in the cache (or when it fails, retried after 5 minutes) the next candidate shows. In `deck.json`,
+  `url:` works only on a key that uses a block. A block's
   `file:` path must be in the cover-art cache or inside the file scope (`$HOME`/`$XDG_RUNTIME_DIR`, not private folders or
   other blocks). Icon files must be regular files; pictures larger than 2048 x 2048 are not drawn.
 - Actions: `command`, `page`, `hotkey`, `gato`, `toggle`, `sequence` (with `wait` steps), `back`, `block`.
@@ -225,6 +235,11 @@ file must resolve inside `$HOME` or `$XDG_RUNTIME_DIR`, be a regular file of at 
 State: `time` and `date`. Supported specifiers: `%H %M %S %I %p %a %b %d %Y %%`. It ticks each minute, or each second when a format
 shows seconds. `date` is a second param (default `%a %d %b`).
 
+`tz` (optional, templated, so `"tz": "{input.tz}"` works) shows another zone: an IANA name such as `Europe/Paris` or
+`America/Argentina/Buenos_Aires`, read from `/usr/share/zoneinfo`. The name is `A-Z a-z 0-9 _ + -` segments joined by `/`
+(no `.`/`..` segment, not an absolute path) and must name a regular zone file inside that folder. An unknown or malformed
+zone draws the `!` face, never local time. Empty or absent: local time.
+
 ### gato
 
 ```json
@@ -265,9 +280,25 @@ state (every field missing), so `state.x` is false but `not state.x` is true.
   `hold` on a dial-only block is an error); a control gets only the entries for its own kind.
 - A strip segment runs its own `tap`/`swipe-*` when defined. Without them a tap presses the dial and a swipe changes page.
 - `sequence` waits sum to at most 10 s, nest at most 2 deep, and the whole sequence is killed at 10 s.
-- `block` runs the block's own script as `<script> act <input> [ticks]` with the inputs in `GATO_INPUT_*`. Set `"act": "./x.sh"`
+- `block` runs the block's own script as `<script> act <input> [ticks]` with the inputs in `GATO_INPUT_*` and the control in
+  `GATO_CONTROL` (below). Set `"act": "./x.sh"`
   in `block.json`, or let the `program` state's relative `run` double as the script. `{ "type": "block" }` passes the input that
   fired (`press`, `cw`, ...); `{ "type": "block", "input": "mute" }` passes that name.
+
+### `GATO_CONTROL`: which control a script runs for
+
+`GATO_CONTROL` is `<serial>:<page-index>:<kind>:<index>`, for example `AL12K1A00042:0:key:3`: the deck serial, the page
+(from 0, in `deck.json` order), `key`, `dial`, `strip` or `pedal`, and the control index (from 0). Use it to keep per-key
+files (a timer's end time in `$XDG_RUNTIME_DIR/gato-timer-$GATO_CONTROL`). It is stable while the deck layout is unchanged:
+moving a block to another key, reordering pages or another deck renames it, so prefer an explicit `id` input when the value
+must survive layout edits.
+
+- Act scripts (`{ "type": "block" }`) always get it.
+- `program` sources are shared: every control with the same block and the same inputs uses one running source, so by default
+  a source has no single control and gets no `GATO_CONTROL`. A block that needs one source per control sets
+  `"per_control": true` on its `program` state: each control then runs its own copy of the source with its `GATO_CONTROL`,
+  while blocks without the flag keep sharing. Use it only when the source really differs per key (a timer); a monitor that
+  reads the same thing for every key should stay shared.
 
 Auto page switching is on the page, not the block: `"pages": [ { "name": "Browser", "apps": ["firefox"], "keys": {...} } ]`.
 
@@ -294,7 +325,7 @@ Auto page switching is on the page, not the block: `"pages": [ { "name": "Browse
 - **Scope.** `file` stays inside `$HOME` or `$XDG_RUNTIME_DIR` and out of the private folders and other blocks. `http` needs the
   host in `hosts` and `https`. Scripts run with cwd = the block folder, `PATH` = the daemon's plus `~/.local/bin`.
 - **Caps** (an error, never truncation): poll output 64 KiB, stream line 16 KiB, `file` 64 KiB, `http` body 256 KiB, cover art
-  2 MiB and 1024 × 1024 px (`https` from a public host only), `block.json` 256 KiB, `deck.json` 4 MiB, deck and page names
+  and `url:` icons 2 MiB and 1024 × 1024 px (`https` from a public host only), `block.json` 256 KiB, `deck.json` 4 MiB, deck and page names
   64 characters. The socket takes lines of at most 64 KiB, 16 clients, and 16 unhandled lines per client.
   **Deadlines:** poll min(`every`, 20) s, `command`/`gato`/`hotkey`/`block` 10 s, `sequence` 10 s.
 - A bad block disables only its own controls (the `!` face, plus a `block-error` event on the socket). It never takes the
