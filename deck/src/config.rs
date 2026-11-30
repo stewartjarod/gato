@@ -155,8 +155,8 @@ pub enum Action {
         #[serde(default)]
         args: Vec<Value>,
     },
-    /// Send `keys` to the focused window, or with `window` to the newest window of that class
-    /// (a template of `{input.…}` values, checked once rendered).
+    /// Send `keys` to the focused window, or with `window` to the window of that class focused
+    /// most recently (a template of `{input.…}` values, checked once rendered).
     Hotkey {
         keys: String,
         #[serde(default)]

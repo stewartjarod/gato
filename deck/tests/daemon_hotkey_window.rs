@@ -89,7 +89,7 @@ fn deck(keys: Value) -> String {
 }
 
 #[test]
-fn a_window_hotkey_goes_to_the_newest_window_of_its_class_and_never_elsewhere() {
+fn a_window_hotkey_goes_to_the_window_of_its_class_focused_most_recently_and_never_elsewhere() {
     let dir = temp_dir("winkey");
     let bin = stub_hyprctl(&dir);
     winkey_block(&dir.join("blocks"));
