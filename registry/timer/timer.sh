@@ -3,16 +3,27 @@
 # "act press" starts, pauses or resumes (and clears a finished timer); "act reset" stops and clears it.
 # State is one line in $XDG_RUNTIME_DIR/gato-timer-<id> (mode 0600), so it survives a page change:
 #   idle | running <end> | paused <seconds left> | done
+# <id> is the `id` input when it is set and valid (a-z, 0-9, -, at most 32), else $GATO_CONTROL (the
+# block's source runs once per key with per_control, so each key has its own clock), else "default".
 # Without a runtime dir the key shows "No dir" (error) and presses do nothing. Expiry sends one
-# notify-send, from the stream: sources run only while the key is on screen, so the alarm fires only
-# then. A timer that ran out while the page was away just shows Done when you come back, and one that
-# is more than 10 s overdue never notifies (a stale flip hours later is noise).
+# notify-send, from the stream. The block's source is a background one, so it keeps running while the
+# key is on any page of a connected deck (at most 8 background sources per daemon; past that it runs
+# only while shown). A timer that ran out while its stream was not running just shows Done when it
+# runs again, and one that is more than 10 s overdue never notifies (a stale flip hours later is
+# noise). Two keys given the same id run two streams; a claim file made with noclobber
+# (gato-timer-<id>.end-<end>, removed right after) lets only one of them flip to done and notify.
 # <end> is on the /proc/uptime clock (counts suspend, ignores clock changes).
 umask 077
 dir=${XDG_RUNTIME_DIR:-}
 id=$GATO_INPUT_ID
-case $id in '' | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) id=default ;; esac
-[ ${#id} -le 32 ] || id=default
+case $id in '' | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) id= ;; esac
+[ ${#id} -le 32 ] || id=
+if [ -z "$id" ]; then
+  # <serial>:<page>:<kind>:<index>; the daemon already makes the serial file-name safe.
+  id=$GATO_CONTROL
+  case $id in '' | .* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-]*) id=default ;; esac
+  [ ${#id} -le 100 ] || id=default
+fi
 # Decimal digits only, leading zeros stripped (never read as octal), at most $2 digits; else fails.
 num() {
   v=$1
@@ -51,6 +62,22 @@ put() { # write the state line atomically
   rm -f "$file.$$"
   return 1
 }
+# Flip a run that ended at $1 ($2 seconds ago, as a negative number) to done and notify once. The
+# claim file is made with noclobber, so of two streams on one id only one gets past it; the other
+# shows Done and leaves the flip to it. Notify only when the run is still the one that ended (the
+# other stream may have flipped it already), the flip to done was saved (else every tick would
+# notify again) and the timer ended just now. Fixed words plus a label that passed the character
+# check; after -- so it can never be read as an option.
+finish() {
+  claim=$file.end-$1
+  (set -C && : > "$claim") 2> /dev/null || return 0
+  end=$1
+  get
+  if [ "$mode" = running ] && [ "$arg" = "$end" ] && put 'done' && [ "$2" -ge -10 ]; then
+    timeout 5 notify-send -a Gato -- Timer "$label done" > /dev/null 2>&1 &
+  fi
+  rm -f "$claim"
+}
 fmt() { printf '%02d:%02d' $(($1 / 60)) $(($1 % 60)); }
 show() { # text status
   printf '{"text":"%s","status":"%s"}\n' "$1" "$2"
@@ -62,12 +89,7 @@ tick() {
     running)
       left=$((arg - $(now)))
       if [ "$left" -le 0 ]; then
-        # Notify once per run, and only when the flip to done was saved (else every tick would
-        # notify again) and the timer ended just now. Fixed words plus a label that passed the
-        # character check; after -- so it can never be read as an option.
-        if put 'done' && [ "$left" -ge -10 ]; then
-          timeout 5 notify-send -a Gato -- Timer "$label done" > /dev/null 2>&1 &
-        fi
+        finish "$arg" "$left"
         show Done 'done'
       else
         [ "$left" -le "$full" ] || left=$full

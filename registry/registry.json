@@ -429,7 +429,7 @@
     },
     {
       "name": "timer",
-      "description": "Countdown timer (a pomodoro by default): press starts or pauses, hold resets. It notifies once when it reaches zero while the key is on screen; otherwise it shows Done when you come back. Give each timer key its own id.",
+      "description": "Countdown timer (a pomodoro by default): press starts or pauses, hold resets. Each key keeps its own clock, and it notifies once when it reaches zero, even from another page (a background source); otherwise it shows Done. Give keys the same id to share one clock.",
       "controls": [
         "key"
       ],
@@ -450,11 +450,11 @@
       "files": [
         {
           "path": "block.json",
-          "sha256": "25efaf2ba24774d4bad1e687479aaba3b9d8115b0b5c6202d68d7bd4ecb0b8ad"
+          "sha256": "409659f2bc3553b8c080b5728a01be2d04c0d198ea58f1fa3211c7bcec4ea55c"
         },
         {
           "path": "timer.sh",
-          "sha256": "a6377e939ce537ad535e64a5c07e9fb90a5429ca00139f1ffceee37a52412604"
+          "sha256": "1c65c0a751ffc2d8e7a9d59cf41f26ffb48e628fcbcbfacca563ae9ff56c929f"
         }
       ]
     },

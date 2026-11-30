@@ -610,3 +610,73 @@ fn timer_that_cannot_save_done_does_not_notify_on_every_tick() {
         "no temp file left"
     );
 }
+
+/// One timer `act press` with an optional `id` input and `GATO_CONTROL`.
+fn press_as(run: &Path, id: Option<&str>, control: Option<&str>) {
+    let inputs: Vec<(&str, &str)> = id.map(|i| ("ID", i)).into_iter().collect();
+    let mut c = command("timer", "timer.sh", run, &["act", "press"], &inputs);
+    if let Some(ctl) = control {
+        c.env("GATO_CONTROL", ctl);
+    }
+    assert!(c.status().unwrap().success());
+}
+
+#[test]
+fn timer_keys_its_clock_by_control_unless_an_id_is_given() {
+    let t = fresh_tmp("tc");
+    // No id: one clock per control.
+    press_as(&t, None, Some("AL12K1A00042:0:key:3"));
+    assert!(t.join("gato-timer-AL12K1A00042:0:key:3").exists());
+    press_as(&t, Some(""), Some("AL12K1A00042:1:key:3"));
+    assert!(t.join("gato-timer-AL12K1A00042:1:key:3").exists());
+    // A manual id wins over the control.
+    press_as(&t, Some("tea"), Some("AL12K1A00042:0:key:4"));
+    assert!(t.join("gato-timer-tea").exists());
+    assert!(!t.join("gato-timer-AL12K1A00042:0:key:4").exists());
+    // A bad id falls back to the control; a control that is not file-name safe to "default".
+    press_as(&t, Some("../x"), Some("S:0:key:5"));
+    assert!(t.join("gato-timer-S:0:key:5").exists());
+    for ctl in ["../x", "a/b", ".hidden", "x y", "$(id)", &"A".repeat(101)] {
+        press_as(&t, None, Some(ctl));
+        assert!(t.join("gato-timer-default").exists(), "{ctl:?}");
+        std::fs::remove_file(t.join("gato-timer-default")).unwrap();
+    }
+    press_as(&t, None, None);
+    assert!(t.join("gato-timer-default").exists());
+    for e in std::fs::read_dir(&t).unwrap() {
+        let n = e.unwrap().file_name().into_string().unwrap();
+        assert!(n.starts_with("gato-timer-") && !n.contains('/'), "{n}");
+    }
+}
+
+#[test]
+fn of_two_streams_on_one_id_only_the_claim_holder_flips_and_notifies() {
+    let t = fresh_tmp("tk");
+    let rec = t.join("rec");
+    let run = t.join("run");
+    std::fs::create_dir(&run).unwrap();
+    let end = uptime() - 1;
+    std::fs::write(state_file(&run, "k"), format!("running {end}\n")).unwrap();
+    // Another stream holds the claim for this run: this one shows Done and leaves the rest to it.
+    let claim = run.join(format!("gato-timer-k.end-{end}"));
+    std::fs::write(&claim, "").unwrap();
+    for v in ticks(&run, "k", 2, &rec) {
+        assert_eq!(text_status(&v), ("Done".into(), "done".into()));
+    }
+    assert!(!rec.exists(), "only the claim holder notifies");
+    assert!(std::fs::read_to_string(state_file(&run, "k"))
+        .unwrap()
+        .starts_with("running "));
+    // Once the claim is gone it flips, notifies once and removes its own claim.
+    std::fs::remove_file(&claim).unwrap();
+    ticks(&run, "k", 2, &rec);
+    assert_eq!(
+        std::fs::read_to_string(&rec).unwrap(),
+        "-a\nGato\n--\nTimer\nFocus done\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(state_file(&run, "k")).unwrap(),
+        "done\n"
+    );
+    assert!(!claim.exists());
+}

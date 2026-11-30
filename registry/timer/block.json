@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "timer",
-  "description": "Countdown timer (a pomodoro by default): press starts or pauses, hold resets. It notifies once when it reaches zero while the key is on screen; otherwise it shows Done when you come back. Give each timer key its own id.",
+  "description": "Countdown timer (a pomodoro by default): press starts or pauses, hold resets. Each key keeps its own clock, and it notifies once when it reaches zero, even from another page (a background source); otherwise it shows Done. Give keys the same id to share one clock.",
   "controls": [
     "key"
   ],
@@ -18,14 +18,15 @@
     },
     "id": {
       "type": "string",
-      "default": "default",
-      "description": "give each timer key its own id (a-z, 0-9, -) so they do not share one clock"
+      "description": "optional: keys with the same id (a-z, 0-9, -) share one clock; empty keeps one clock per key"
     }
   },
   "state": {
     "use": "program",
     "run": "./timer.sh",
-    "mode": "stream"
+    "mode": "stream",
+    "per_control": true,
+    "background": true
   },
   "act": "./timer.sh",
   "render": {
