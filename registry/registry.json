@@ -116,11 +116,11 @@
       "files": [
         {
           "path": "block.json",
-          "sha256": "7d45f242073a3a53d4c61061abf510e2ecc8c42098698edc1bf16870253ca094"
+          "sha256": "43523c3a55e6e40d22342324d3f963b1d68fd238574d8cf15867f669a97b426a"
         },
         {
           "path": "launch.sh",
-          "sha256": "adf980129d31e30e66525418542070f58bfdddd84b6232cde33847360bcc8565"
+          "sha256": "5d426ed74e8c300b9baa9340cf6605b5aa8e7b00262a65ed4b97b43857da2e8a"
         }
       ]
     },

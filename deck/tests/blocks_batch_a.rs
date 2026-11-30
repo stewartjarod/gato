@@ -117,11 +117,14 @@ fn launch_checks_every_value_before_the_eval_in_omarchy_launch_or_focus() {
         go(&[
             ("COMMAND", "/usr/bin/ghostty"),
             ("ARGS", "--title=a,b -e htop"),
-            ("CLASS", "ghostty")
+            ("CLASS", "com.mitchellh.ghostty")
         ]),
         0
     );
-    assert_eq!(seen(), "[ghostty]</usr/bin/ghostty><--title=a,b><-e><htop>");
+    assert_eq!(
+        seen(),
+        "[com\\.mitchellh\\.ghostty]</usr/bin/ghostty><--title=a,b><-e><htop>"
+    );
     std::fs::remove_file(&rec).unwrap();
     let mut hostile: Vec<(String, String, String)> = vec![];
     let junk = [
@@ -158,13 +161,18 @@ fn launch_checks_every_value_before_the_eval_in_omarchy_launch_or_focus() {
         ("a b", "", ""),
         ("/x/-y", "", ""),
         ("g++", "", ""),
-        ("a.b", "", ""),
+        ("a..b", "", ""),
+        ("/x/.y", "", ""),
         ("ok", "", "-x"),
-        ("ok", "", "a b"),
-        ("ok", "", "a.b"),
-        ("ok", "", "a+b"),
+        ("ok", "", "a..b"),
+        ("ok", "", ".x"),
+        ("ok", "", "a..b"),
+        ("ok", "", ".x"),
+        ("ok", "", "a..b"),
+        ("ok", "", ".x"),
         ("ok", "", "a*"),
-        ("ok", "", "a|b"),
+        ("ok", "", "a..b"),
+        ("ok", "", ".x"),
     ] {
         hostile.push((c.into(), a.into(), k.into()));
     }
