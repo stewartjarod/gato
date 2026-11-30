@@ -1,7 +1,8 @@
 #!/bin/sh
 # system-stats: prints {"label","value","text","hot"} for one metric (GATO_INPUT_SHOW: cpu, ram or temp).
 # Reads only /proc/stat, /proc/meminfo and a few /sys files; every read is bounded, nothing outside
-# the fixed words below is ever echoed. CPU is measured over a 0.3 s window.
+# the fixed words below is ever echoed. CPU is measured over a 0.3 s window (fractional `sleep` is
+# GNU coreutils/busybox, not POSIX).
 case $GATO_INPUT_SHOW in
   ram | temp) show=$GATO_INPUT_SHOW ;;
   *) show=cpu ;;

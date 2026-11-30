@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "timer",
-  "description": "Countdown timer (a pomodoro by default): press starts or pauses, hold resets, shows done at zero.",
+  "description": "Countdown timer (a pomodoro by default): press starts or pauses, hold resets; at zero it shows done and notifies once. Give each timer key its own id.",
   "controls": ["key"],
   "inputs": {
     "minutes": { "type": "number", "default": 25, "description": "length in whole minutes, 1 to 99" },
@@ -19,7 +19,7 @@
     "value": "{state.text}",
     "color": {
       "when": [
-        { "if": "state.status == 'done'", "then": "urgent" },
+        { "if": "state.status == 'done' or state.status == 'error'", "then": "urgent" },
         { "if": "state.status == 'running'", "then": "accent" }
       ],
       "else": "muted"
@@ -29,5 +29,6 @@
     "press": { "type": "block" },
     "hold": { "type": "block", "input": "reset" }
   },
-  "tags": ["timer", "pomodoro", "countdown", "focus"]
+  "tags": ["timer", "pomodoro", "countdown", "focus"],
+  "requires": ["notify-send"]
 }

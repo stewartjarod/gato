@@ -426,13 +426,13 @@
         },
         {
           "path": "stats.sh",
-          "sha256": "3a707501c732e712f1b74de800e44c53230db1ddeef80d8c3c662f560aac2b80"
+          "sha256": "aa1d5f7399e59e6f35618772ddab576fb94e3a9013aa6f72acf2229b40a4837f"
         }
       ]
     },
     {
       "name": "timer",
-      "description": "Countdown timer (a pomodoro by default): press starts or pauses, hold resets, shows done at zero.",
+      "description": "Countdown timer (a pomodoro by default): press starts or pauses, hold resets; at zero it shows done and notifies once. Give each timer key its own id.",
       "controls": [
         "key"
       ],
@@ -447,15 +447,17 @@
       ],
       "hosts": [],
       "paths": [],
-      "requires": [],
+      "requires": [
+        "notify-send"
+      ],
       "files": [
         {
           "path": "block.json",
-          "sha256": "fedd1121eb4fb8fecd05bd4a7666a4652b09cb194b0fae9e1e54a4ef53f3f23e"
+          "sha256": "60eb8410b40bade047958b3c4accd15f7aaeeba5112b284d10fed45ed913f443"
         },
         {
           "path": "timer.sh",
-          "sha256": "69ed0dc57a8c0e95c36739488a8f44d760d7f86aeb147eb7896d8bba11bfff18"
+          "sha256": "9629924bd7eb9eb5374a21852415d9c234705bf945b025f44e63f95e178ec043"
         }
       ]
     },

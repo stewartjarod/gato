@@ -311,6 +311,10 @@ text), and `--yes` is passed only after they agree. Registry blocks in this repo
 above apply to anything an agent passes in: values from outside never go in option positions or to an interpreter, and
 `gato ctl press` runs the real action.
 
+Registry note, `timer`: one clock per `id` input (state lives in `$XDG_RUNTIME_DIR/gato-timer-<id>`), so give each timer key
+its own `id`. At zero the key shows `done` (urgent) and `notify-send` fires once; without a runtime directory the key shows
+`no dir`.
+
 ## Test a block without a deck
 
 `gato-deck --fake <MODEL>` runs the daemon against an in-process fake deck and writes each key's image to a folder. Models

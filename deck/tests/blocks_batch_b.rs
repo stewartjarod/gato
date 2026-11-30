@@ -22,12 +22,31 @@ fn block_dir(block: &str) -> PathBuf {
         .join(block)
 }
 
+/// A folder with a recording `notify-send` stub, first on PATH so no test can raise a real
+/// notification. It appends its arguments, one per line, to `$GATO_REC` when that is set.
+fn stub_bin() -> PathBuf {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("batch-b-stubs");
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("notify-send");
+    if !f.exists() {
+        let tmp = d.join(format!("n{}", std::process::id()));
+        std::fs::write(
+            &tmp,
+            "#!/bin/sh\n[ -n \"$GATO_REC\" ] && printf '%s\\n' \"$@\" >> \"$GATO_REC\"\nexit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&tmp, &f).unwrap();
+    }
+    d
+}
+
 fn command(block: &str, file: &str, run: &Path, args: &[&str], inputs: &[(&str, &str)]) -> Command {
     let mut c = Command::new("/bin/sh");
     c.arg(block_dir(block).join(file))
         .args(args)
         .env_clear()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", format!("{}:/usr/bin:/bin", stub_bin().display()))
         .env("XDG_RUNTIME_DIR", run);
     for (k, v) in inputs {
         c.env(format!("GATO_INPUT_{k}"), v);
@@ -223,15 +242,150 @@ fn timer_keeps_ids_apart_and_survives_hostile_inputs() {
         .unwrap()
         .file_type()
         .is_symlink());
-    // No runtime dir: still prints a face, and a press does nothing.
-    let o = Command::new("/bin/sh")
-        .arg(block_dir("timer").join("timer.sh"))
-        .args(["act", "press"])
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .status()
+}
+
+#[test]
+fn timer_minutes_and_state_numbers_never_hit_octal_or_overflow() {
+    let t = fresh_tmp("tz");
+    for (m, want) in [
+        ("08", "08:00"),
+        ("0099", "99:00"),
+        ("012", "12:00"),
+        ("007", "07:00"),
+        ("99999999999999999999", "99:00"),
+        ("000", "25:00"),
+        ("5", "05:00"),
+    ] {
+        assert_eq!(first_line(&t, "m", m)["text"], want, "{m:?}");
+    }
+    let f = state_file(&t, "s");
+    // Zero-padded or enormous numbers in the state file: never an error, never a huge string.
+    for (line, want) in [
+        ("paused 08", ("00:08", "paused")),
+        ("paused 0000000125", ("02:05", "paused")),
+        ("paused 99999999999999999999", ("05:00", "idle")),
+        ("paused 99999", ("05:00", "paused")),
+        ("running 99999999999999999999", ("05:00", "idle")),
+        ("running 0000000001", ("done", "done")),
+    ] {
+        std::fs::write(&f, format!("{line}\n")).unwrap();
+        let (text, status) = text_status(&first_line(&t, "s", "5"));
+        assert_eq!((text.as_str(), status.as_str()), want, "{line}");
+    }
+    // Far-future end (valid digits) is clamped to the full length.
+    std::fs::write(&f, "running 9999999999\n").unwrap();
+    assert_eq!(
+        text_status(&first_line(&t, "s", "5")),
+        ("05:00".into(), "running".into())
+    );
+    std::fs::write(&f, "running 08\n").unwrap();
+    assert_eq!(text_status(&first_line(&t, "s", "5")).1, "done");
+}
+
+#[test]
+fn timer_without_a_runtime_dir_shows_an_error_and_presses_do_nothing() {
+    let t = fresh_tmp("tr");
+    for dir in [None, Some(t.join("missing"))] {
+        let mk = |args: &[&str]| {
+            let mut c = Command::new("/bin/sh");
+            c.arg(block_dir("timer").join("timer.sh"))
+                .args(args)
+                .env_clear()
+                .env("PATH", format!("{}:/usr/bin:/bin", stub_bin().display()));
+            if let Some(d) = &dir {
+                c.env("XDG_RUNTIME_DIR", d);
+            }
+            c
+        };
+        assert!(mk(&["act", "press"]).status().unwrap().success());
+        let mut child = mk(&[]).stdout(Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(
+            text_status(&json_line(&line)),
+            ("no dir".into(), "error".into())
+        );
+    }
+    assert!(!t.join("missing").exists());
+}
+
+#[test]
+fn timer_notifies_once_with_safe_text_when_it_reaches_zero() {
+    let t = fresh_tmp("tt");
+    let rec = t.join("rec");
+    let run = t.join("run");
+    std::fs::create_dir(&run).unwrap();
+    let go = |id: &str, label: &str| {
+        std::fs::write(state_file(&run, id), "running 1\n").unwrap();
+        let mut child = command(
+            "timer",
+            "timer.sh",
+            &run,
+            &[],
+            &[("ID", id), ("LABEL", label)],
+        )
+        .env("GATO_REC", &rec)
+        .stdout(Stdio::piped())
+        .spawn()
         .unwrap();
-    assert!(o.success());
+        // Read three ticks: the flip to done, then two more while done.
+        let mut r = BufReader::new(child.stdout.take().unwrap());
+        for _ in 0..3 {
+            let mut l = String::new();
+            r.read_line(&mut l).unwrap();
+            assert_eq!(json_line(&l)["status"], "done");
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    };
+    go("n", "Focus");
+    assert_eq!(
+        std::fs::read_to_string(&rec).unwrap(),
+        "-a\nGato\n--\nTimer\nFocus done\n"
+    );
+    std::fs::remove_file(&rec).unwrap();
+    // A restart while already done does not notify again.
+    let mut child = command(
+        "timer",
+        "timer.sh",
+        &run,
+        &[],
+        &[("ID", "n"), ("LABEL", "Focus")],
+    )
+    .env("GATO_REC", &rec)
+    .stdout(Stdio::piped())
+    .spawn()
+    .unwrap();
+    let mut l = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut l)
+        .unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!rec.exists());
+    // Unsafe labels are replaced by the fixed word, never passed on.
+    for (i, bad) in [
+        "--hint=x",
+        "a$(id)",
+        "a\nb",
+        "`x`",
+        "x;y",
+        "<b>",
+        &"a".repeat(30),
+    ]
+    .iter()
+    .enumerate()
+    {
+        go(&format!("u{i}"), bad);
+    }
+    let text = std::fs::read_to_string(&rec).unwrap();
+    assert_eq!(text, "-a\nGato\n--\nTimer\nTimer done\n".repeat(7));
 }
 
 fn weather() -> BlockDef {

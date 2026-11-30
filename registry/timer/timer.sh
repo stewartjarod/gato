@@ -3,26 +3,42 @@
 # "act press" starts, pauses or resumes (and clears a finished timer); "act reset" stops and clears it.
 # State is one line in $XDG_RUNTIME_DIR/gato-timer-<id> (mode 0600), so it survives a page change:
 #   idle | running <end> | paused <seconds left> | done
+# Without a runtime dir the key shows "no dir" (error) and presses do nothing. Expiry sends one
+# notify-send, from the stream, so it fires while the key's page is showing.
 # <end> is on the /proc/uptime clock (counts suspend, ignores clock changes).
 umask 077
 dir=${XDG_RUNTIME_DIR:-}
 id=$GATO_INPUT_ID
-case $id in '' | *[!a-z0-9-]*) id=default ;; esac
+case $id in '' | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) id=default ;; esac
 [ ${#id} -le 32 ] || id=default
+# Decimal digits only, leading zeros stripped (never read as octal), at most $2 digits; else fails.
+num() {
+  v=$1
+  case $v in '' | *[!0123456789]*) return 1 ;; esac
+  while :; do case $v in 0?*) v=${v#0} ;; *) break ;; esac; done
+  [ ${#v} -le "$2" ] || return 1
+  echo "$v"
+}
 m=${GATO_INPUT_MINUTES%%.*}
-case $m in '' | *[!0-9]*) m=25 ;; esac
-[ "$m" -ge 1 ] 2>/dev/null || m=25
-[ "$m" -le 99 ] || m=99
+case $m in '' | *[!0123456789]*) m=25 ;; *)
+  m=$(num "$m" 2) || m=99 # all digits but 3 or more: too long, so the maximum
+  [ "$m" -ge 1 ] || m=25
+  ;;
+esac
 full=$((m * 60))
 file=$dir/gato-timer-$id
-[ -d "$dir" ] || file=
+nodir=
+[ -d "$dir" ] || { file=; nodir=1; }
+label=$GATO_INPUT_LABEL
+case $label in '' | *[!A-Za-z0-9\ ._-]*) label=Timer ;; esac
+[ ${#label} -le 24 ] || label=Timer
 
 now() { read -r up _ < /proc/uptime && echo "${up%%.*}"; }
 get() { # sets mode and arg from the file; anything unexpected is idle
   mode=idle; arg=
   [ -n "$file" ] && [ -f "$file" ] && [ ! -L "$file" ] && read -r mode arg _ < "$file" 2>/dev/null
   case $mode in
-    running | paused) case $arg in '' | *[!0-9]*) mode=idle ;; esac ;;
+    running | paused) arg=$(num "$arg" 10) || mode=idle ;;
     done) ;;
     *) mode=idle ;;
   esac
@@ -36,12 +52,24 @@ show() { # text status
   printf '{"text":"%s","status":"%s"}\n' "$1" "$2"
 }
 tick() {
+  if [ -n "$nodir" ]; then show "no dir" error; return; fi
   get
   case $mode in
     running)
       left=$((arg - $(now)))
-      if [ "$left" -le 0 ]; then put done; show done done; else show "$(fmt "$left")" running; fi ;;
-    paused) show "$(fmt "$arg")" paused ;;
+      if [ "$left" -le 0 ]; then
+        put done
+        # Once per run: only the tick that flips running to done gets here. Fixed words plus a label
+        # that passed the character check; after -- so it can never be read as an option.
+        timeout 5 notify-send -a Gato -- Timer "$label done" > /dev/null 2>&1 &
+        show done done
+      else
+        [ "$left" -le "$full" ] || left=$full
+        show "$(fmt "$left")" running
+      fi ;;
+    paused)
+      [ "$arg" -le "$full" ] || arg=$full
+      show "$(fmt "$arg")" paused ;;
     done) show done done ;;
     *) show "$(fmt "$full")" idle ;;
   esac
@@ -49,6 +77,7 @@ tick() {
 
 case $1 in
   act)
+    [ -z "$nodir" ] || exit 0
     get
     case $2 in
       reset) put idle ;;

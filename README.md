@@ -268,7 +268,8 @@ something is not working, an agent runs `gato doctor --json` first (see Troubles
 Registry blocks (`gato add <name>`): `clock`, `github-ci`, `mic-toggle`, `now-playing`, `volume`, `launch` (focus an
 app or start it), `open-url`, `media-control` (play/pause, next, previous; also a dial), `audio-output` (shows the
 output and cycles to the next one), `sound` (play a file until it ends; hold stops it), `screenshot` (Omarchy screenshot), `system-stats` (CPU, RAM or
-temperature with a bar), `timer` (press starts or pauses, hold resets; 25 minutes by default) `weather`
+temperature with a bar), `timer` (press starts or pauses, hold resets; 25 minutes by default, one clock per `id`, one
+notification when it reaches zero) `weather`
 (temperature and condition from Open-Meteo, no key), and the Gato-native `lights` (on/off, press toggles), `lights-dial`
 (brightness dial), `camera-switch` (the Facecam off switch; switching asks for your password) and `prompter` (teleprompter
 play, faster, slower, stop and more).
