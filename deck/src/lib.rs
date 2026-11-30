@@ -19,6 +19,7 @@ pub mod input;
 pub mod lan;
 pub mod lock;
 pub mod model;
+pub mod obs;
 pub mod paths;
 pub mod protocol;
 pub mod render;
