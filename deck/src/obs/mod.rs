@@ -725,7 +725,12 @@ fn serve(
                 None => {}
             },
         }
-        if read_preview {
+        // One preview read at a time, within the cap: a burst of studio-mode events must not
+        // queue a read each.
+        let preview_pending = pending
+            .values()
+            .any(|(p, _)| matches!(p, Pending::Read(Read::Preview)));
+        if read_preview && !preview_pending && pending.len() < MAX_OUTSTANDING {
             let id = s.send(Read::Preview.request(), &Map::new())?;
             pending.insert(
                 id,
@@ -800,9 +805,9 @@ pub fn subscribe(
     }))
 }
 
-/// Send one action request (blocking: on a worker): on the shared connection for the target
-/// when there is one, else on a connection of its own, within [`REQUEST_TIMEOUT`] and
-/// `deadline`.
+/// Send one action request (blocking: on a worker), only one of [`REQUESTS`]: on the shared
+/// connection for the target when there is one, else on a connection of its own, within
+/// [`REQUEST_TIMEOUT`] and `deadline`.
 pub fn send_action(
     pool: &Pool,
     target: &Target,
@@ -812,6 +817,9 @@ pub fn send_action(
     data: &Map<String, Value>,
     deadline: Instant,
 ) -> Result<(), String> {
+    if !REQUESTS.iter().any(|(r, _)| *r == request) {
+        return Err(format!("obs request '{request}' is not allowed"));
+    }
     let deadline = deadline.min(Instant::now() + REQUEST_TIMEOUT);
     let key = Key::new(target, password);
     if let Some(r) = pool.request(&key, request, data, deadline) {

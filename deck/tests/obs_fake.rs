@@ -369,6 +369,58 @@ fn actions_use_the_source_connection_with_the_right_payload() {
 }
 
 #[test]
+fn a_burst_of_studio_mode_events_reads_the_preview_a_bounded_number_of_times() {
+    let dir = temp_dir();
+    let fake = Fake::start(Mode::Normal, None);
+    let (_hub, rx) = start(
+        &dir,
+        obs_spec(json!({"port": fake.port.to_string()}), json!({})),
+        None,
+    );
+    wait_state(&rx, Duration::from_secs(10), |v| v["connected"] == true);
+    let reads = || {
+        fake.requests()
+            .iter()
+            .filter(|(k, _)| k == "GetCurrentPreviewScene")
+            .count()
+    };
+    let before = reads();
+    for _ in 0..200 {
+        fake.push("StudioModeStateChanged", json!({"studioModeEnabled": true}));
+    }
+    fake.push("CurrentProgramSceneChanged", json!({"sceneName": "After"}));
+    wait_state(&rx, Duration::from_secs(5), |v| v["scene"] == "After");
+    std::thread::sleep(Duration::from_millis(300));
+    let sent = reads() - before;
+    assert!(
+        (1..=obs::MAX_OUTSTANDING).contains(&sent),
+        "one preview read at a time, never past the cap: {sent}"
+    );
+}
+
+#[test]
+fn a_request_outside_the_allowlist_never_reaches_obs() {
+    let fake = Fake::start(Mode::Normal, None);
+    let e = obs::send_action(
+        &Pool::default(),
+        &Target {
+            host: "127.0.0.1".into(),
+            port: fake.port,
+            password: None,
+        },
+        None,
+        &Resolver::system(),
+        "Shutdown",
+        &Map::new(),
+        Instant::now() + Duration::from_secs(5),
+    )
+    .unwrap_err();
+    assert_eq!(e, "obs request 'Shutdown' is not allowed");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(fake.accepts().is_empty(), "no connection was opened");
+}
+
+#[test]
 fn an_action_without_a_source_opens_and_closes_its_own_connection() {
     let fake = Fake::start(Mode::Normal, None);
     let pool = Pool::default();
