@@ -190,6 +190,12 @@ pub fn start_daemon_full(
         hyprland,
         vars: dir.join("state").join("gato").join("vars.json"),
         resolver: RESOLVER.with(|r| r.borrow_mut().take()),
+        // Never the real `hyprctl`: a stub folder from `use_hyprctl`, or one with nothing in it.
+        hyprctl_path: Some(
+            HYPRCTL
+                .with(|h| h.borrow_mut().take())
+                .unwrap_or_else(|| dir.join("no-hyprctl").into_os_string()),
+        ),
     })
     .expect("daemon starts");
     (handle, socket, out.join(SERIAL), inputs)
@@ -205,6 +211,19 @@ thread_local! {
 #[allow(dead_code)]
 pub fn use_resolver(resolver: gato_deck::lan::Resolver) {
     RESOLVER.with(|r| *r.borrow_mut() = Some(resolver));
+}
+
+thread_local! {
+    /// The `PATH` the next daemon this thread starts finds `hyprctl` on (see [`use_hyprctl`]).
+    static HYPRCTL: std::cell::RefCell<Option<std::ffi::OsString>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Make the next daemon this test thread starts send hotkeys to windows through the `hyprctl`
+/// in `bin` (a stub).
+#[allow(dead_code)]
+pub fn use_hyprctl(bin: &Path) {
+    HYPRCTL.with(|h| *h.borrow_mut() = Some(bin.as_os_str().to_os_string()));
 }
 
 thread_local! {

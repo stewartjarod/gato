@@ -1,0 +1,258 @@
+{
+  "about": "hotkey action verdicts (the optional 'window' class) shared by deck/src/config.rs (Action parsing + check_action) and DeckModel.js (actionError): expect null passes, otherwise the exact error",
+  "cases": [
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M"
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "discord"
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "com.obsproject.Studio"
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL, D",
+        "window": "Chromium-browser_2"
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": null
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "{input.app}"
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "app-{input.name}"
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "v2": true,
+      "expect": "hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": ""
+      },
+      "v2": true,
+      "expect": "hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "-discord"
+      },
+      "v2": true,
+      "expect": "hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": ".discord"
+      },
+      "v2": true,
+      "expect": "hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "a..b"
+      },
+      "v2": true,
+      "expect": "hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "disc ord"
+      },
+      "v2": true,
+      "expect": "hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "discord'})os.exit()"
+      },
+      "v2": true,
+      "expect": "hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "^(discord)$"
+      },
+      "v2": true,
+      "expect": "hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "class:discord"
+      },
+      "v2": true,
+      "expect": "hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "{{discord"
+      },
+      "v2": true,
+      "expect": "hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "dïscord"
+      },
+      "v2": true,
+      "expect": "hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "discord"
+      },
+      "v2": false,
+      "expect": "hotkey 'window' needs version 2"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": 3
+      },
+      "v2": true,
+      "expect": "hotkey 'window' must be text"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": [
+          "discord"
+        ]
+      },
+      "v2": true,
+      "expect": "hotkey 'window' must be text"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "{state.class}"
+      },
+      "v2": true,
+      "expect": "hotkey 'window' may only use {input.…} values"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT, M",
+        "window": "{input.app"
+      },
+      "v2": true,
+      "expect": "hotkey 'window': unterminated '{' at position 0"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL SHIFT; os.exit(), M",
+        "window": "discord"
+      },
+      "v2": true,
+      "expect": "hotkey 'CTRL SHIFT; os.exit(), M': modifier 'SHIFT;' is not a name"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL, M'})",
+        "window": "discord"
+      },
+      "v2": true,
+      "expect": "hotkey 'CTRL, M'})': key 'M'})' must be a key name such as Return or T"
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL, {input.key}",
+        "window": "discord"
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "hotkey",
+        "keys": "CTRL, {input.key}",
+        "window": "{state.x}"
+      },
+      "v2": true,
+      "expect": "hotkey 'window' may only use {input.…} values"
+    }
+  ]
+}

@@ -276,6 +276,16 @@ test("addPage and renamePage name pages Page N when no name is given", () => {
 
 // ---------------------------------------------------------------- inspector rows
 
+test("editing a hotkey's keys keeps the window it is sent to", () => {
+  const row = D.inspectorRows("keys").find((r) => r.id === "action")
+  const slot = { action: { type: "hotkey", keys: "CTRL SHIFT, M", window: "discord" } }
+  assert.equal(D.rowText(slot, row), "hotkey: CTRL SHIFT, M")
+  const r = D.writeRow(slot, row, "CTRL, D")
+  assert.equal(r.ok, true)
+  assert.deepEqual(r.value.action, { type: "hotkey", keys: "CTRL, D", window: "discord" })
+  assert.deepEqual(D.writeRow({ action: { type: "hotkey", keys: "F1" } }, row, "F2").value.action, { type: "hotkey", keys: "F2" })
+})
+
 test("rows read and write each field with validation", () => {
   const keyRows = D.inspectorRows("keys")
   const byId = (rows, id) => rows.find((r) => r.id === id)
@@ -999,6 +1009,11 @@ test("background is refused on inline sources, like the daemon", () => {
 
 test("variable actions: same verdicts as the daemon (tests/fixtures/deck-v2/action-cases.json)", () => {
   const cases = readJson(path.join(V2, "action-cases.json")).cases
+  for (const c of cases) assert.equal(D.actionError(c.action, c.v2), c.expect, JSON.stringify(c.action))
+})
+
+test("hotkey actions: same verdicts as the daemon (tests/fixtures/deck-v2/hotkey-cases.json)", () => {
+  const cases = readJson(path.join(V2, "hotkey-cases.json")).cases
   for (const c of cases) assert.equal(D.actionError(c.action, c.v2), c.expect, JSON.stringify(c.action))
 })
 

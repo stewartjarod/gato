@@ -155,8 +155,12 @@ pub enum Action {
         #[serde(default)]
         args: Vec<Value>,
     },
+    /// Send `keys` to the focused window, or with `window` to the newest window of that class
+    /// (a template of `{input.…}` values, checked once rendered).
     Hotkey {
         keys: String,
+        #[serde(default)]
+        window: Option<String>,
     },
     /// Run `then` when the `when` expression `if` is true, otherwise `else`.
     Toggle {
@@ -462,12 +466,20 @@ impl<'de> Deserialize<'de> for Action {
 }
 
 /// An action read by hand from `v`: a variable action (`set`, `add`, `toggle` with `var`),
-/// `http` or `obs`; `None` for any other.
+/// `http`, `obs`, or a hotkey whose `window` is not text (refused); `None` for any other.
 fn hand_action(v: &Value) -> Option<Result<Action, String>> {
     let obj = v.as_object()?;
     match obj.get("type").and_then(Value::as_str) {
         Some("http") => return Some(http_action(obj)),
         Some("obs") => return Some(obs_action(obj)),
+        // `"window": null` counts as absent; the derived reader takes the rest.
+        Some("hotkey")
+            if obj
+                .get("window")
+                .is_some_and(|w| !w.is_null() && !w.is_string()) =>
+        {
+            return Some(Err("hotkey 'window' must be text".into()))
+        }
         _ => {}
     }
     let var = || obj.get("var").and_then(Value::as_str).map(str::to_string);
@@ -764,6 +776,13 @@ fn check_action_in(
             Err(format!("{name} action needs version 2"))
         }
     };
+    let needs_v2_field = |name: &str| {
+        if v2 {
+            Ok(())
+        } else {
+            Err(format!("{name} needs version 2"))
+        }
+    };
     match action {
         Action::Command { run } if run.trim().is_empty() => {
             Err("command action has an empty 'run'".into())
@@ -788,15 +807,22 @@ fn check_action_in(
                 Err(format!("gato method '{method}' must be a plain identifier"))
             }
         }
-        Action::Hotkey { keys } => {
-            if v2 {
-                crate::template::check_template(keys).map_err(|e| format!("hotkey 'keys': {e}"))?;
-                // A templated key spec is validated once rendered.
-                if keys.contains('{') {
-                    return Ok(());
-                }
+        Action::Hotkey { keys, window } => {
+            check_hotkey_keys(keys, v2)?;
+            let Some(window) = window else {
+                return Ok(());
+            };
+            needs_v2_field("hotkey 'window'")?;
+            let paths = crate::template::placeholder_paths(window)
+                .map_err(|e| format!("hotkey 'window': {e}"))?;
+            if paths.iter().any(|p| !p.starts_with("input.")) {
+                return Err("hotkey 'window' may only use {input.…} values".into());
             }
-            crate::actions::hotkey_lua(keys).map(|_| ())
+            // A templated class is checked once rendered.
+            if paths.is_empty() {
+                crate::actions::check_window_class(window)?;
+            }
+            Ok(())
         }
         Action::Toggle { r#if, then, r#else } => {
             needs_v2("toggle")?;
@@ -850,6 +876,18 @@ fn check_action_in(
         Action::Http(h) => check_http(h, v2, deck),
         Action::Obs(o) => check_obs(o, v2),
     }
+}
+
+/// A hotkey's `keys`: in v2 a template (a templated spec is validated once rendered),
+/// otherwise a spec for [`crate::actions::hotkey_lua`].
+fn check_hotkey_keys(keys: &str, v2: bool) -> Result<(), String> {
+    if v2 {
+        crate::template::check_template(keys).map_err(|e| format!("hotkey 'keys': {e}"))?;
+        if keys.contains('{') {
+            return Ok(());
+        }
+    }
+    crate::actions::hotkey_lua(keys).map(|_| ())
 }
 
 /// Sum of every `wait` below `action` (conservatively counting both toggle branches).
@@ -1064,7 +1102,8 @@ mod tests {
         assert_eq!(
             page.pedals["0"].press,
             Some(Action::Hotkey {
-                keys: "SUPER, Return".into()
+                keys: "SUPER, Return".into(),
+                window: None,
             })
         );
     }
@@ -1236,6 +1275,37 @@ mod tests {
                 .err();
             assert_eq!(got.as_deref(), c["expect"].as_str(), "{}", c["action"]);
         }
+    }
+
+    /// The shared hotkey verdicts (tests/fixtures/deck-v2/hotkey-cases.json, also run by
+    /// tests/deck.test.js against DeckModel.js): the optional `window` class.
+    #[test]
+    fn hotkey_verdicts_match_the_shared_table() {
+        let table: Value = serde_json::from_str(&fixture("deck-v2/hotkey-cases.json")).unwrap();
+        for c in table["cases"].as_array().unwrap() {
+            let got = serde_json::from_value::<Action>(c["action"].clone())
+                .map_err(|e| e.to_string())
+                .and_then(|a| check_action(&a, c["v2"].as_bool().unwrap()))
+                .err();
+            assert_eq!(got.as_deref(), c["expect"].as_str(), "{}", c["action"]);
+        }
+    }
+
+    #[test]
+    fn hotkey_window_in_blocks_takes_inputs_only() {
+        use serde_json::json;
+        let a = |v: Value| serde_json::from_value::<Action>(v).unwrap();
+        assert!(check_block_action(&a(
+            json!({"type": "hotkey", "keys": "CTRL SHIFT, M", "window": "{input.app}"})
+        ))
+        .is_ok());
+        assert_eq!(
+            check_block_action(&a(
+                json!({"type": "hotkey", "keys": "CTRL SHIFT, M", "window": "{state.app}"})
+            ))
+            .unwrap_err(),
+            "hotkey 'window' may only use {input.…} values"
+        );
     }
 
     /// The shared http action verdicts (tests/fixtures/deck-v2/http-action-cases.json, also run

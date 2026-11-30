@@ -182,7 +182,13 @@ fn inline_action(kind: ControlKind, node: &Value) -> Value {
 fn action_text(a: &Value) -> String {
     match a.get("type").and_then(Value::as_str) {
         Some("command") => format!("run {}", a["run"].as_str().unwrap_or("")),
-        Some("hotkey") => format!("hotkey {}", a["keys"].as_str().unwrap_or("")),
+        Some("hotkey") => match a["window"].as_str() {
+            Some(window) => format!(
+                "hotkey {} to window {window}",
+                a["keys"].as_str().unwrap_or("")
+            ),
+            None => format!("hotkey {}", a["keys"].as_str().unwrap_or("")),
+        },
         Some("page") => format!("page {}", a["to"]),
         Some(other) => other.to_string(),
         None => a.to_string(),

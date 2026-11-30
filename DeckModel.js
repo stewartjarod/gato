@@ -205,6 +205,34 @@ function hotkeyError(spec) {
   return null
 }
 
+// A hotkey's keys (check_hotkey_keys in deck/src/config.rs): in v2 a template, validated once rendered when it has a placeholder.
+function hotkeyKeysError(keys, v2) {
+  if (v2 && typeof keys === "string") {
+    var inner = templateError(keys)
+    if (inner) return "hotkey 'keys': " + inner
+    if (keys.indexOf("{") >= 0) return null
+  }
+  return hotkeyError(keys)
+}
+
+// A hotkey's window class (WINDOW_CLASS and check_window_class in deck/src/actions.rs): the launch block's class rule.
+var WINDOW_CLASS = "hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters"
+var MAX_WINDOW_CLASS = 128
+
+function windowClassOk(c) {
+  return /^[A-Za-z0-9._-]+$/.test(c) && c.length <= MAX_WINDOW_CLASS && !/^[-.]/.test(c) && c.indexOf("..") < 0
+}
+
+// A hotkey's `window` (check_action_in in deck/src/config.rs): {input.…} values only; a literal must be a class.
+function hotkeyWindowError(w) {
+  var atoms
+  try { atoms = templateAtoms(w) } catch (e) { return "hotkey 'window': " + e.message }
+  var fields = atoms.filter(function (x) { return x.field === true })
+  if (fields.some(function (x) { return x.path.indexOf("input.") !== 0 })) return "hotkey 'window' may only use {input.…} values"
+  if (fields.length) return null
+  return windowClassOk(w) ? null : WINDOW_CLASS
+}
+
 // ---- templates (deck/src/template.rs). Schema v2 strings are templates: {path|filter}, {{ is a literal {.
 
 function utf8Length(s) {
@@ -521,13 +549,13 @@ function actionErrorIn(a, v2, seqDepth, step) {
     return null
   }
   if (a.type === "hotkey") {
-    if (v2 && typeof a.keys === "string") {
-      inner = templateError(a.keys)
-      if (inner) return "hotkey 'keys': " + inner
-      // A templated key spec is validated once rendered.
-      if (a.keys.indexOf("{") >= 0) return null
-    }
-    return hotkeyError(a.keys)
+    // `"window": null` counts as absent, as in the daemon.
+    if (a.window != null && typeof a.window !== "string") return "hotkey 'window' must be text"
+    inner = hotkeyKeysError(a.keys, v2)
+    if (inner) return inner
+    if (a.window == null) return null
+    if (!v2) return "hotkey 'window' needs version 2"
+    return hotkeyWindowError(a.window)
   }
   // `"var": null` counts as absent (a classic toggle), as in the daemon.
   if (a.type === "set" || a.type === "add" || (a.type === "toggle" && a.var != null)) return varActionError(a, needsV2)
@@ -1517,6 +1545,8 @@ function writeAction(value, id, t) {
   if (type === "none") return fail("pick a type first (h/l on this row)", value)
   var r = actionFromText(type, t)
   if (!r.ok) return fail(r.error, value)
+  // The text is a hotkey's keys only: keep the window it is sent to.
+  if (type === "hotkey" && isObject(v[id]) && typeof v[id].window === "string") r.action.window = v[id].window
   v[id] = r.action
   return ok(v)
 }

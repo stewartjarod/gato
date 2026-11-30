@@ -163,6 +163,9 @@ pub struct Options {
     /// Looks up `.local` names for `http` sources and actions; `None` is the system resolver
     /// (tests pass a fixed table, never real DNS).
     pub resolver: Option<crate::lan::Resolver>,
+    /// The `PATH` `hyprctl` is found on for hotkeys sent to a window; `None` is the daemon's own
+    /// `PATH` (tests pass a folder with a stub, so the real one is never run).
+    pub hyprctl_path: Option<std::ffi::OsString>,
 }
 
 /// A running daemon. Dropping it does not stop the daemon; call [`Handle::stop`] or [`Handle::wait`].
@@ -228,6 +231,9 @@ pub fn spawn(opts: Options) -> io::Result<Handle> {
         )
     };
     let mut daemon = Daemon {
+        hyprctl_path: opts
+            .hyprctl_path
+            .unwrap_or_else(|| std::env::var_os("PATH").unwrap_or_default()),
         url_icons,
         vars: Vars::load(opts.vars),
         var_error: None,
@@ -453,6 +459,8 @@ struct Daemon {
     url_icons: UrlIcons,
     /// Daemon variables (`var` state, `set`/`toggle`/`add` actions, the `var` op).
     vars: Vars,
+    /// The `PATH` `hyprctl` is found on for hotkeys sent to a window.
+    hyprctl_path: std::ffi::OsString,
     /// The last refused variable change, logged once until the message changes.
     var_error: Option<String>,
     /// Keys showing their error face (a failed `http` request) until the given time.
@@ -1800,6 +1808,15 @@ impl Daemon {
                 };
                 self.run_action(serial, branch, repeat, refresh, cx);
             }
+            // Dial ticks repeat inside the one step: the window is looked up once.
+            Action::Hotkey {
+                keys,
+                window: Some(window),
+            } => {
+                if let Some(step) = self.window_key_step(&keys, &window, repeat, cx, &mut []) {
+                    self.spawn_steps(serial, vec![step], ACTION_TIMEOUT, refresh);
+                }
+            }
             Action::Command { .. } | Action::Gato { .. } | Action::Hotkey { .. } => {
                 // The last repeat reports back; earlier ones just run.
                 for i in 0..repeat {
@@ -1869,6 +1886,14 @@ impl Daemon {
     /// the worker).
     fn plan_steps(&mut self, action: &Action, cx: &ActCx, out: &mut Vec<Step>) {
         match action {
+            Action::Hotkey {
+                keys,
+                window: Some(window),
+            } => {
+                if let Some(step) = self.window_key_step(keys, window, 1, cx, out) {
+                    out.push(step);
+                }
+            }
             Action::Command { .. } | Action::Gato { .. } | Action::Hotkey { .. } => {
                 if let Some(cmd) = self.build_command(action, cx) {
                     out.push(Step::Run(cmd));
@@ -1994,6 +2019,78 @@ impl Daemon {
         })))
     }
 
+    /// A hotkey sent to a window as a worker step. `keys` renders like any hotkey's; `window`
+    /// with the control's visible inputs only (secret inputs render empty), and both are
+    /// checked here: a refusal is a log line and the key's error face, and no `hyprctl` runs.
+    /// One send per control is in flight at a time ([`Self::claim_request`]); in a sequence
+    /// (`planned`: its steps so far) the control's earlier window steps share the claim and
+    /// only the last one reports back.
+    fn window_key_step(
+        &mut self,
+        keys: &str,
+        window: &str,
+        times: u8,
+        cx: &ActCx,
+        planned: &mut [Step],
+    ) -> Option<Step> {
+        if times == 0 {
+            return None;
+        }
+        let empty = Value::Object(Default::default());
+        let none = BTreeMap::new();
+        let (keys, class) = match &cx.tpl {
+            Some(c) => {
+                let full = Scope {
+                    state: &c.state,
+                    input: &c.input,
+                };
+                let inputs = Scope {
+                    state: &empty,
+                    input: &c.input,
+                };
+                (render_str(keys, &full), render_str(window, &inputs))
+            }
+            None => (
+                keys.to_string(),
+                render_str(
+                    window,
+                    &Scope {
+                        state: &empty,
+                        input: &none,
+                    },
+                ),
+            ),
+        };
+        let checked = actions::hotkey_lua(&keys)
+            .and_then(|_| actions::check_window_class(&class))
+            .map_err(|e| format!("hotkey to a window not sent: {e}"));
+        if let Err(msg) = checked {
+            log::warn!("{msg}");
+            self.show_key_error(cx.id.clone());
+            return None;
+        }
+        let mut shared = false;
+        for step in planned.iter_mut() {
+            if let Step::WindowKey(w) = step {
+                if w.control == cx.id {
+                    w.report = false;
+                    shared = true;
+                }
+            }
+        }
+        if !shared && !self.claim_request(&cx.id) {
+            return None;
+        }
+        Some(Step::WindowKey(Box::new(actions::WindowKeyStep {
+            keys,
+            class,
+            times,
+            path: self.hyprctl_path.clone(),
+            control: cx.id.clone(),
+            report: true,
+        })))
+    }
+
     /// Mark a control's `http` or `obs` request as in flight. False (and one log line until it is done)
     /// while an earlier one still is: at most one request per control at a time.
     fn claim_request(&mut self, id: &ControlId) -> bool {
@@ -2058,7 +2155,11 @@ impl Daemon {
                 }
             },
             Action::Gato { method, args } => actions::gato_command(method, args),
-            Action::Hotkey { keys } => match &scope {
+            // Sent to a window on the worker instead (see `window_key_step`).
+            Action::Hotkey {
+                window: Some(_), ..
+            } => return None,
+            Action::Hotkey { keys, window: None } => match &scope {
                 None => actions::hotkey_command(keys),
                 Some(scope) => actions::hotkey_command(&render_str(keys, scope)),
             },

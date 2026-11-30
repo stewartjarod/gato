@@ -648,7 +648,8 @@ fn read_index(repo: &Path) -> Result<registry::Index, CliError> {
 /// What a block can run, from its raw `block.json`: the `program` state's command line, every
 /// `command`, `hotkey`, `gato`, `http` and `obs` action under `on` (through toggles and
 /// sequences; an `http` action as `http <METHOD> <url as written>`, an `obs` one as
-/// `obs <request> <data>`) and the `act` script.
+/// `obs <request> <data>`, a hotkey with a `window` as `hotkey <keys> to window <class>`) and
+/// the `act` script.
 fn commands(raw: &Value) -> Vec<Value> {
     fn walk(action: &Value, from: &str, out: &mut Vec<Value>) {
         match action["type"].as_str() {
@@ -668,7 +669,11 @@ fn commands(raw: &Value) -> Vec<Value> {
             }
             Some("hotkey") => {
                 if let Some(keys) = action["keys"].as_str() {
-                    out.push(json!({"from": from, "run": format!("hotkey {keys}")}));
+                    let run = match action["window"].as_str() {
+                        Some(window) => format!("hotkey {keys} to window {window}"),
+                        None => format!("hotkey {keys}"),
+                    };
+                    out.push(json!({"from": from, "run": run}));
                 }
             }
             Some("http") => {
@@ -1146,7 +1151,8 @@ mod tests {
                 "press": {"type": "toggle", "if": "x", "then": {"type": "command", "run": "a"},
                           "else": {"type": "sequence", "steps": [{"type": "wait", "ms": 1}, {"type": "command", "run": "b"}]}},
                 "release": {"type": "block"},
-                "double": {"type": "sequence", "steps": [{"type": "hotkey", "keys": "SUPER+Q"}, {"type": "gato", "method": "brightness", "args": [50]}]}
+                "double": {"type": "sequence", "steps": [{"type": "hotkey", "keys": "SUPER+Q"}, {"type": "gato", "method": "brightness", "args": [50]}]},
+                "hold": {"type": "hotkey", "keys": "CTRL SHIFT, M", "window": "{input.app}"}
             },
             "act": "./act.sh"
         });
@@ -1170,6 +1176,10 @@ mod tests {
                 ("on press (else) (step 2)".into(), "b".into()),
                 ("on double (step 1)".into(), "hotkey SUPER+Q".into()),
                 ("on double (step 2)".into(), "gato brightness 50".into()),
+                (
+                    "on hold".into(),
+                    "hotkey CTRL SHIFT, M to window {input.app}".into()
+                ),
                 ("act".into(), "./act.sh".into()),
             ]
         );

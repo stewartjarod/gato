@@ -264,6 +264,15 @@ pub fn gato_command(method: &str, args: &[Value]) -> Result<Command, String> {
 /// separated by spaces or `+`. Only letters, digits and `_` are accepted, so nothing else can
 /// reach the Lua source.
 pub fn hotkey_lua(spec: &str) -> Result<String, String> {
+    let (mods, key) = parse_hotkey(spec)?;
+    Ok(format!(
+        "hl.dispatch(hl.dsp.send_shortcut({{ mods = '{mods}', key = '{key}' }}))"
+    ))
+}
+
+/// A hotkey spec as `(mods, key)`: the modifiers upper-cased and space-separated, each part
+/// letters, digits and `_` only (see [`hotkey_lua`]).
+fn parse_hotkey(spec: &str) -> Result<(String, String), String> {
     let (mods_part, key) = match spec.split_once(',') {
         Some((m, k)) => (m, k.trim()),
         None => ("", spec.trim()),
@@ -284,11 +293,87 @@ pub fn hotkey_lua(spec: &str) -> Result<String, String> {
         }
         mods.push(m.to_ascii_uppercase());
     }
+    Ok((mods.join(" "), key.to_string()))
+}
+
+/// Longest window class a hotkey's `window` may name.
+pub const MAX_WINDOW_CLASS: usize = 128;
+/// Why a hotkey's `window` is refused (the editor shows the same text).
+pub const WINDOW_CLASS: &str = "hotkey 'window' must be a window class: letters, digits, . _ and -, no leading . or -, no .., at most 128 characters";
+/// Deadline and output cap of the `hyprctl -j clients` lookup before a hotkey goes to a window.
+pub const WINDOW_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
+pub const WINDOW_LOOKUP_CAP: usize = 1024 * 1024;
+/// How long a hotkey sent to a window holds its keys down: Omarchy's own down, 50 ms, up, which
+/// keeps synthetic modifiers from sticking (hyprwm/Hyprland discussion #14099).
+pub const WINDOW_KEY_HOLD: Duration = Duration::from_millis(50);
+/// Deadline of each `hyprctl eval` of a hotkey sent to a window.
+const WINDOW_EVAL_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// A hotkey's `window`, once rendered: `[A-Za-z0-9._-]`, no leading `-` or `.`, no `..`, at most
+/// [`MAX_WINDOW_CLASS`] bytes (the launch block's class rule).
+pub fn check_window_class(class: &str) -> Result<(), String> {
+    let ok = !class.is_empty()
+        && class.len() <= MAX_WINDOW_CLASS
+        && class
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && !class.starts_with(['-', '.'])
+        && !class.contains("..");
+    if ok {
+        Ok(())
+    } else {
+        Err(WINDOW_CLASS.into())
+    }
+}
+
+/// A Hyprland window address as `hyprctl -j clients` prints it: `0x` and 1 to 16 hex digits.
+fn valid_address(address: &str) -> bool {
+    address.strip_prefix("0x").is_some_and(|hex| {
+        (1..=16).contains(&hex.len()) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
+/// The Lua for one half of a hotkey sent to the window at `address`: its keys going down
+/// (`down`) or up. Only a checked address and [`hotkey_lua`]'s names reach the Lua source.
+pub fn key_state_lua(spec: &str, address: &str, down: bool) -> Result<String, String> {
+    let (mods, key) = parse_hotkey(spec)?;
+    if !valid_address(address) {
+        return Err("bad window address".into());
+    }
+    let state = if down { "down" } else { "up" };
     Ok(format!(
-        "hl.dispatch(hl.dsp.send_shortcut({{ mods = '{}', key = '{}' }}))",
-        mods.join(" "),
-        key
+        "hl.dispatch(hl.dsp.send_key_state({{ mods = '{mods}', key = '{key}', state = '{state}', window = 'address:{address}' }}))"
     ))
+}
+
+/// The address of the window of `class` (exact, ignoring ASCII case) from `hyprctl -j clients`
+/// output; with several, the one focused most recently (lowest `focusHistoryID`; a window with
+/// none, or a negative one, comes last). Unmapped windows and bad addresses are skipped.
+/// `None` when no window matches.
+pub fn pick_window(clients: &str, class: &str) -> Result<Option<String>, String> {
+    let list: Value =
+        serde_json::from_str(clients).map_err(|_| "window list is not JSON".to_string())?;
+    let list = list
+        .as_array()
+        .ok_or_else(|| "window list is not a JSON array".to_string())?;
+    Ok(list
+        .iter()
+        .filter(|c| {
+            c["class"]
+                .as_str()
+                .is_some_and(|k| k.eq_ignore_ascii_case(class))
+        })
+        .filter(|c| c["mapped"].as_bool() != Some(false))
+        .filter_map(|c| {
+            let address = c["address"].as_str().filter(|a| valid_address(a))?;
+            let order = c["focusHistoryID"]
+                .as_i64()
+                .filter(|n| *n >= 0)
+                .unwrap_or(i64::MAX);
+            Some((order, address))
+        })
+        .min_by_key(|(order, _)| *order)
+        .map(|(_, address)| address.to_string()))
 }
 
 /// `hyprctl -q eval <lua>` for a hotkey action.
@@ -388,6 +473,19 @@ pub struct HttpStep {
     pub control: crate::controls::ControlId,
 }
 
+/// A hotkey sent to a window: the rendered (and checked) key spec and class, how many times
+/// (dial ticks), the `PATH` `hyprctl` is found on, and the control that sent it. Only the step
+/// planned last for a control in one action reports its end (`report`).
+#[derive(Debug)]
+pub struct WindowKeyStep {
+    pub keys: String,
+    pub class: String,
+    pub times: u8,
+    pub path: std::ffi::OsString,
+    pub control: crate::controls::ControlId,
+    pub report: bool,
+}
+
 /// An `obs` action step: where it goes, the request with its rendered data, and the control
 /// that sent it. The password is looked up on the worker.
 pub struct ObsStep {
@@ -421,6 +519,9 @@ pub enum Step {
     /// An `obs` request; its end comes back as [`Nav::RequestDone`] (failed: an error or OBS
     /// refusing it).
     Obs(Box<ObsStep>),
+    /// A hotkey sent to a window by class; its end comes back as [`Nav::RequestDone`] (failed:
+    /// no such window, or `hyprctl` failing).
+    WindowKey(Box<WindowKeyStep>),
     /// Applied by the daemon (`nav` in [`run_steps`]), never by the worker: page moves and
     /// variable changes.
     Nav(Nav),
@@ -443,6 +544,7 @@ pub fn run_steps(steps: Vec<Step>, cap: Duration, secrets: &Secrets, nav: impl F
             Step::Run(mut cmd) => run_step(&mut cmd, left),
             Step::Http(step) => run_http(*step, deadline, secrets, &nav),
             Step::Obs(step) => run_obs(*step, deadline, secrets, &nav),
+            Step::WindowKey(step) => run_window_key(*step, deadline, &nav),
             Step::Act(plan) => match plan.command(secrets) {
                 Ok(mut cmd) => {
                     // Secret lookups may have used up the rest of the cap.
@@ -505,6 +607,66 @@ fn run_obs(step: ObsStep, deadline: Instant, secrets: &Secrets, nav: &impl Fn(Na
         control: step.control,
         failed: result.is_err(),
     });
+}
+
+/// Send a hotkey to a window and report a failure: a log line with the class and the reason
+/// (never the window's title), then [`Nav::RequestDone`] if the step reports.
+fn run_window_key(step: WindowKeyStep, deadline: Instant, nav: &impl Fn(Nav)) {
+    let result = send_to_window(&step, deadline);
+    if let Err(e) = &result {
+        log::warn!("hotkey to window '{}' not sent: {e}", step.class);
+    }
+    if step.report {
+        nav(Nav::RequestDone {
+            control: step.control,
+            failed: result.is_err(),
+        });
+    }
+}
+
+/// Look the class up (`hyprctl -j clients`, 2 s, 1 MiB) and send the keys to that one window:
+/// keys down, [`WINDOW_KEY_HOLD`], keys up, `times` over. Never the focused window instead.
+fn send_to_window(step: &WindowKeyStep, deadline: Instant) -> Result<(), String> {
+    let hyprctl = crate::paths::find_in(&step.path, "hyprctl").ok_or("hyprctl not found")?;
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let mut lookup = Command::new(&hyprctl);
+    lookup.arg("-j").arg("clients");
+    let got = run_bounded_capped(
+        &mut lookup,
+        left().min(WINDOW_LOOKUP_TIMEOUT),
+        WINDOW_LOOKUP_CAP,
+    )
+    .map_err(|e| format!("window lookup: {e}"))?;
+    if got.timed_out {
+        return Err("window lookup timed out".into());
+    }
+    if !got.success() {
+        return Err("window lookup failed".into());
+    }
+    let address = pick_window(&got.stdout, &step.class)?.ok_or("not running")?;
+    let down = key_state_lua(&step.keys, &address, true)?;
+    let up = key_state_lua(&step.keys, &address, false)?;
+    let eval = |lua: &str, timeout: Duration| {
+        let mut c = Command::new(&hyprctl);
+        c.arg("-q").arg("eval").arg(lua);
+        match run_bounded(&mut c, timeout, false) {
+            Ok(r) if r.success() => Ok(()),
+            Ok(r) if r.timed_out => Err("hyprctl eval timed out".to_string()),
+            Ok(_) => Err("hyprctl eval failed".to_string()),
+            Err(e) => Err(format!("hyprctl eval failed to start: {e}")),
+        }
+    };
+    for _ in 0..step.times {
+        if left().is_zero() {
+            return Err("stopped at the action's cap".into());
+        }
+        let pressed = eval(&down, left().min(WINDOW_EVAL_TIMEOUT));
+        thread::sleep(WINDOW_KEY_HOLD.min(left()));
+        // Always let go, even past the cap: keys left down are worse than a late release.
+        let released = eval(&up, WINDOW_EVAL_TIMEOUT);
+        pressed.and(released)?;
+    }
+    Ok(())
 }
 
 fn run_step(cmd: &mut Command, left: Duration) {
@@ -719,6 +881,188 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parse_live(&slow), LiveOutcome::Failed("timed out".into()));
+    }
+
+    #[test]
+    fn hotkeys_to_a_window_build_key_state_lua_and_reject_injection() {
+        assert_eq!(
+            key_state_lua("ctrl+shift, m", "0x55d1c0a3e8f0", true).unwrap(),
+            "hl.dispatch(hl.dsp.send_key_state({ mods = 'CTRL SHIFT', key = 'm', state = 'down', window = 'address:0x55d1c0a3e8f0' }))"
+        );
+        assert_eq!(
+            key_state_lua("F5", "0xABC", false).unwrap(),
+            "hl.dispatch(hl.dsp.send_key_state({ mods = '', key = 'F5', state = 'up', window = 'address:0xABC' }))"
+        );
+        for bad in [
+            "",
+            "0x",
+            "55d1",
+            "0x55d1'})",
+            "0xg1",
+            "0x12345678901234567",
+            "address:0x1",
+            " 0x1",
+        ] {
+            assert!(key_state_lua("CTRL, M", bad, true).is_err(), "{bad}");
+        }
+        assert!(key_state_lua("CTRL, M'}) os.exit()", "0x1", true).is_err());
+        assert!(key_state_lua("CTRL;, M", "0x1", true).is_err());
+    }
+
+    #[test]
+    fn window_classes_follow_the_launch_rule() {
+        for good in [
+            "discord",
+            "com.obsproject.Studio",
+            "Chromium-browser_2",
+            "a",
+            &"a".repeat(128),
+        ] {
+            assert!(check_window_class(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            "-x",
+            ".x",
+            "a..b",
+            "a b",
+            "a'b",
+            "class:x",
+            "^(x)$",
+            "x\n",
+            "d\u{ef}scord",
+            &"a".repeat(129),
+        ] {
+            assert_eq!(check_window_class(bad).unwrap_err(), WINDOW_CLASS, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_window_picked_is_the_class_focused_most_recently() {
+        let clients = r#"[
+            {"address": "0xa1", "class": "firefox", "mapped": true, "focusHistoryID": 0},
+            {"address": "0xb2", "class": "Discord", "mapped": true, "focusHistoryID": -1},
+            {"address": "0xb3", "class": "discord", "mapped": true, "focusHistoryID": 4},
+            {"address": "0xb4", "class": "discord", "mapped": true, "focusHistoryID": 2},
+            {"address": "0xb5", "class": "discord", "mapped": false, "focusHistoryID": 1},
+            {"address": "0xb6'})", "class": "discord", "mapped": true, "focusHistoryID": 0},
+            {"address": "0xc1", "class": "discord-canary", "mapped": true, "focusHistoryID": 0}
+        ]"#;
+        assert_eq!(
+            pick_window(clients, "discord").unwrap().as_deref(),
+            Some("0xb4")
+        );
+        assert_eq!(
+            pick_window(clients, "DISCORD").unwrap().as_deref(),
+            Some("0xb4")
+        );
+        // A window never focused still counts, after every focused one.
+        let unfocused = r#"[{"address": "0xb2", "class": "Discord", "focusHistoryID": -1}]"#;
+        assert_eq!(
+            pick_window(unfocused, "discord").unwrap().as_deref(),
+            Some("0xb2")
+        );
+        // Exact class only: no prefix, regex or title match.
+        assert_eq!(pick_window(clients, "disc").unwrap(), None);
+        assert_eq!(pick_window(clients, "zoom").unwrap(), None);
+        assert_eq!(pick_window("[]", "discord").unwrap(), None);
+        // Only bad addresses: nothing to send to.
+        let hostile =
+            r#"[{"address": "0x1'}) os.exit() --", "class": "discord", "focusHistoryID": 0}]"#;
+        assert_eq!(pick_window(hostile, "discord").unwrap(), None);
+        assert!(pick_window("not json", "discord").is_err());
+        assert!(pick_window("{}", "discord").is_err());
+    }
+
+    /// A stub `hyprctl` in `dir/bin`: `-j clients` prints `dir/clients.json`, anything else is
+    /// appended (one line per call) to `dir/calls`.
+    fn stub_hyprctl(dir: &std::path::Path, clients: &str) -> std::ffi::OsString {
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(dir.join("clients.json"), clients).unwrap();
+        let tool = bin.join("hyprctl");
+        std::fs::write(
+            &tool,
+            format!(
+                "#!/bin/sh\nif [ \"$1 $2\" = \"-j clients\" ]; then exec cat '{0}/clients.json'; fi\nprintf '%s\\n' \"$*\" >> '{0}/calls'\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        bin.into_os_string()
+    }
+
+    fn window_step(path: std::ffi::OsString, keys: &str, class: &str, times: u8) -> Step {
+        Step::WindowKey(Box::new(WindowKeyStep {
+            keys: keys.into(),
+            class: class.into(),
+            times,
+            path,
+            control: ("S".into(), 0, "key", 3),
+            report: true,
+        }))
+    }
+
+    fn run_window(step: Step) -> Vec<Nav> {
+        let got = std::sync::Mutex::new(Vec::new());
+        run_steps(vec![step], ACTION_TIMEOUT, &Secrets::on_path(""), |n| {
+            got.lock().unwrap().push(n)
+        });
+        got.into_inner().unwrap()
+    }
+
+    fn calls(dir: &std::path::Path) -> Vec<String> {
+        std::fs::read_to_string(dir.join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn a_window_hotkey_presses_and_releases_in_the_matched_window_only() {
+        let dir = crate::testutil::unit_tmp("winkey");
+        let clients = r#"[{"address": "0x5d1", "class": "firefox", "focusHistoryID": 0},
+                          {"address": "0x7e2", "class": "discord", "focusHistoryID": 3}]"#;
+        let path = stub_hyprctl(&dir, clients);
+        let done = run_window(window_step(path.clone(), "CTRL SHIFT, M", "Discord", 2));
+        assert_eq!(
+            done,
+            vec![Nav::RequestDone {
+                control: ("S".into(), 0, "key", 3),
+                failed: false
+            }]
+        );
+        let down = "-q eval hl.dispatch(hl.dsp.send_key_state({ mods = 'CTRL SHIFT', key = 'M', state = 'down', window = 'address:0x7e2' }))";
+        let up = "-q eval hl.dispatch(hl.dsp.send_key_state({ mods = 'CTRL SHIFT', key = 'M', state = 'up', window = 'address:0x7e2' }))";
+        assert_eq!(calls(&dir), vec![down, up, down, up]);
+
+        // No window of the class: nothing is sent (never the focused window), and it fails.
+        std::fs::remove_file(dir.join("calls")).unwrap();
+        let done = run_window(window_step(path.clone(), "CTRL SHIFT, M", "zoom", 1));
+        assert!(matches!(done[..], [Nav::RequestDone { failed: true, .. }]));
+        assert!(calls(&dir).is_empty());
+
+        // A window list over 1 MiB is refused.
+        let big = format!(
+            "[{}{{\"address\": \"0x7e2\", \"class\": \"discord\"}}]",
+            " ".repeat(WINDOW_LOOKUP_CAP)
+        );
+        let path = stub_hyprctl(&dir, &big);
+        let done = run_window(window_step(path, "CTRL SHIFT, M", "discord", 1));
+        assert!(matches!(done[..], [Nav::RequestDone { failed: true, .. }]));
+        assert!(calls(&dir).is_empty());
+
+        // No hyprctl on the path at all.
+        let done = run_window(window_step(
+            dir.join("none").into_os_string(),
+            "F5",
+            "discord",
+            1,
+        ));
+        assert!(matches!(done[..], [Nav::RequestDone { failed: true, .. }]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
