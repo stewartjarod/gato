@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "lights",
-  "description": "Key Lights on or off; lit when any light is on. Press toggles all lights, or pick another action.",
+  "description": "Key Lights, lit when any light is on. Press toggles all lights, or pick another action: on, off, brighter, dimmer, warmer or cooler.",
   "controls": [
     "key"
   ],
@@ -26,15 +26,67 @@
     "key": "lights.on"
   },
   "render": {
-    "title": "Lights",
-    "value": {
+    "title": {
       "when": [
         {
-          "if": "state.value",
+          "if": "input.action == 'on'",
           "then": "On"
+        },
+        {
+          "if": "input.action == 'off'",
+          "then": "Off"
+        },
+        {
+          "if": "input.action == 'brighter'",
+          "then": "Brighter"
+        },
+        {
+          "if": "input.action == 'dimmer'",
+          "then": "Dimmer"
+        },
+        {
+          "if": "input.action == 'warmer'",
+          "then": "Warmer"
+        },
+        {
+          "if": "input.action == 'cooler'",
+          "then": "Cooler"
         }
       ],
-      "else": "Off"
+      "else": "Lights"
+    },
+    "icon": {
+      "when": [
+        {
+          "if": "input.action == 'toggle' and state.value",
+          "then": "glyph:󰛨"
+        },
+        {
+          "if": "input.action == 'on'",
+          "then": "glyph:󰛨"
+        },
+        {
+          "if": "input.action == 'off'",
+          "then": "glyph:󰛩"
+        },
+        {
+          "if": "input.action == 'brighter'",
+          "then": "glyph:󰃠"
+        },
+        {
+          "if": "input.action == 'dimmer'",
+          "then": "glyph:󰃞"
+        },
+        {
+          "if": "input.action == 'warmer'",
+          "then": "glyph:󰖙"
+        },
+        {
+          "if": "input.action == 'cooler'",
+          "then": "glyph:󰜗"
+        }
+      ],
+      "else": "glyph:󰛩"
     },
     "color": {
       "when": [

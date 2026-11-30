@@ -3,8 +3,10 @@
 # "act press" starts, pauses or resumes (and clears a finished timer); "act reset" stops and clears it.
 # State is one line in $XDG_RUNTIME_DIR/gato-timer-<id> (mode 0600), so it survives a page change:
 #   idle | running <end> | paused <seconds left> | done
-# Without a runtime dir the key shows "no dir" (error) and presses do nothing. Expiry sends one
-# notify-send, from the stream, so it fires while the key's page is showing.
+# Without a runtime dir the key shows "No dir" (error) and presses do nothing. Expiry sends one
+# notify-send, from the stream: sources run only while the key is on screen, so the alarm fires only
+# then. A timer that ran out while the page was away just shows Done when you come back, and one that
+# is more than 10 s overdue never notifies (a stale flip hours later is noise).
 # <end> is on the /proc/uptime clock (counts suspend, ignores clock changes).
 umask 077
 dir=${XDG_RUNTIME_DIR:-}
@@ -45,24 +47,28 @@ get() { # sets mode and arg from the file; anything unexpected is idle
 }
 put() { # write the state line atomically
   [ -n "$file" ] || return 0
-  printf '%s\n' "$*" > "$file.$$" && mv -f "$file.$$" "$file"
+  if printf '%s\n' "$*" > "$file.$$" && mv -f "$file.$$" "$file"; then return 0; fi
+  rm -f "$file.$$"
+  return 1
 }
 fmt() { printf '%02d:%02d' $(($1 / 60)) $(($1 % 60)); }
 show() { # text status
   printf '{"text":"%s","status":"%s"}\n' "$1" "$2"
 }
 tick() {
-  if [ -n "$nodir" ]; then show "no dir" error; return; fi
+  if [ -n "$nodir" ]; then show "No dir" error; return; fi
   get
   case $mode in
     running)
       left=$((arg - $(now)))
       if [ "$left" -le 0 ]; then
-        put done
-        # Once per run: only the tick that flips running to done gets here. Fixed words plus a label
-        # that passed the character check; after -- so it can never be read as an option.
-        timeout 5 notify-send -a Gato -- Timer "$label done" > /dev/null 2>&1 &
-        show done done
+        # Notify once per run, and only when the flip to done was saved (else every tick would
+        # notify again) and the timer ended just now. Fixed words plus a label that passed the
+        # character check; after -- so it can never be read as an option.
+        if put 'done' && [ "$left" -ge -10 ]; then
+          timeout 5 notify-send -a Gato -- Timer "$label done" > /dev/null 2>&1 &
+        fi
+        show Done 'done'
       else
         [ "$left" -le "$full" ] || left=$full
         show "$(fmt "$left")" running
@@ -70,7 +76,7 @@ tick() {
     paused)
       [ "$arg" -le "$full" ] || arg=$full
       show "$(fmt "$arg")" paused ;;
-    done) show done done ;;
+    done) show Done 'done' ;;
     *) show "$(fmt "$full")" idle ;;
   esac
 }

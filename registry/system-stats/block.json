@@ -2,21 +2,47 @@
   "schema": 1,
   "name": "system-stats",
   "description": "One system metric on a key: CPU load, memory use or CPU temperature, with a bar.",
-  "controls": ["key", "strip"],
+  "controls": [
+    "key",
+    "strip"
+  ],
   "inputs": {
     "show": {
       "type": "enum",
-      "values": ["cpu", "ram", "temp"],
+      "values": [
+        "cpu",
+        "ram",
+        "temp"
+      ],
       "default": "cpu",
       "description": "which metric this key shows; use one key per metric"
     }
   },
-  "state": { "use": "program", "run": "./stats.sh", "every": 3 },
+  "state": {
+    "use": "program",
+    "run": "./stats.sh",
+    "every": 3
+  },
   "render": {
     "title": "{state.label}",
     "value": "{state.text}",
     "progress": "{state.value}",
-    "color": { "when": [ { "if": "state.hot", "then": "urgent" } ], "else": "muted" }
+    "color": {
+      "when": [
+        {
+          "if": "state.hot",
+          "then": "urgent"
+        }
+      ],
+      "else": "muted"
+    }
   },
-  "tags": ["cpu", "memory", "ram", "temperature", "monitor", "system"]
+  "tags": [
+    "cpu",
+    "memory",
+    "ram",
+    "temperature",
+    "monitor",
+    "system"
+  ]
 }

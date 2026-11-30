@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "launch",
-  "description": "Launch an app, or switch to its window when it is already open.",
+  "description": "Launch an app, or switch to its window when it is already open. deck.json is the trust boundary: the block runs the program you configure with the arguments you give. The character limits only keep a value from becoming shell code in Omarchy's launcher.",
   "controls": [
     "key"
   ],
@@ -51,9 +51,6 @@
   ],
   "requires": [
     "omarchy-launch-or-focus",
-    "hyprctl",
-    "jq",
-    "uwsm-app",
-    "setsid"
+    "uwsm-app"
   ]
 }

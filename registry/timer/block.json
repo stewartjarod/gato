@@ -1,34 +1,66 @@
 {
   "schema": 1,
   "name": "timer",
-  "description": "Countdown timer (a pomodoro by default): press starts or pauses, hold resets; at zero it shows done and notifies once. Give each timer key its own id.",
-  "controls": ["key"],
+  "description": "Countdown timer (a pomodoro by default): press starts or pauses, hold resets. It notifies once when it reaches zero while the key is on screen; otherwise it shows Done when you come back. Give each timer key its own id.",
+  "controls": [
+    "key"
+  ],
   "inputs": {
-    "minutes": { "type": "number", "default": 25, "description": "length in whole minutes, 1 to 99" },
-    "label": { "type": "string", "default": "Timer", "description": "short name shown above the time" },
+    "minutes": {
+      "type": "number",
+      "default": 25,
+      "description": "length in whole minutes, 1 to 99"
+    },
+    "label": {
+      "type": "string",
+      "default": "Timer",
+      "description": "short name shown above the time"
+    },
     "id": {
       "type": "string",
       "default": "default",
       "description": "give each timer key its own id (a-z, 0-9, -) so they do not share one clock"
     }
   },
-  "state": { "use": "program", "run": "./timer.sh", "mode": "stream" },
+  "state": {
+    "use": "program",
+    "run": "./timer.sh",
+    "mode": "stream"
+  },
   "act": "./timer.sh",
   "render": {
     "title": "{input.label}",
     "value": "{state.text}",
     "color": {
       "when": [
-        { "if": "state.status == 'done' or state.status == 'error'", "then": "urgent" },
-        { "if": "state.status == 'running'", "then": "accent" }
+        {
+          "if": "state.status == 'done' or state.status == 'error'",
+          "then": "urgent"
+        },
+        {
+          "if": "state.status == 'running'",
+          "then": "accent"
+        }
       ],
       "else": "muted"
     }
   },
   "on": {
-    "press": { "type": "block" },
-    "hold": { "type": "block", "input": "reset" }
+    "press": {
+      "type": "block"
+    },
+    "hold": {
+      "type": "block",
+      "input": "reset"
+    }
   },
-  "tags": ["timer", "pomodoro", "countdown", "focus"],
-  "requires": ["notify-send"]
+  "tags": [
+    "timer",
+    "pomodoro",
+    "countdown",
+    "focus"
+  ],
+  "requires": [
+    "notify-send"
+  ]
 }

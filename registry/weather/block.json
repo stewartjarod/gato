@@ -2,13 +2,26 @@
   "schema": 1,
   "name": "weather",
   "description": "Current temperature and a short condition word for a latitude and longitude (Open-Meteo, no key).",
-  "controls": ["key"],
+  "controls": [
+    "key"
+  ],
   "inputs": {
-    "latitude": { "type": "number", "required": true, "description": "-90 to 90, e.g. 51.5" },
-    "longitude": { "type": "number", "required": true, "description": "-180 to 180, e.g. -0.12" },
+    "latitude": {
+      "type": "number",
+      "required": true,
+      "description": "-90 to 90, e.g. 51.5"
+    },
+    "longitude": {
+      "type": "number",
+      "required": true,
+      "description": "-180 to 180, e.g. -0.12"
+    },
     "units": {
       "type": "enum",
-      "values": ["celsius", "fahrenheit"],
+      "values": [
+        "celsius",
+        "fahrenheit"
+      ],
       "default": "celsius",
       "description": "temperature unit"
     }
@@ -23,21 +36,58 @@
     "value": "{state.temperature_2m|round}°",
     "caption": {
       "when": [
-        { "if": "state.weather_code == 0", "then": "Clear" },
-        { "if": "state.weather_code == 1 or state.weather_code == 2", "then": "Partly" },
-        { "if": "state.weather_code == 3", "then": "Cloudy" },
-        { "if": "state.weather_code == 45 or state.weather_code == 48", "then": "Fog" },
-        { "if": "state.weather_code >= 51 and state.weather_code <= 57", "then": "Drizzle" },
-        { "if": "state.weather_code >= 61 and state.weather_code <= 67", "then": "Rain" },
-        { "if": "state.weather_code >= 71 and state.weather_code <= 77", "then": "Snow" },
-        { "if": "state.weather_code >= 80 and state.weather_code <= 82", "then": "Showers" },
-        { "if": "state.weather_code == 85 or state.weather_code == 86", "then": "Snow" },
-        { "if": "state.weather_code >= 95 and state.weather_code <= 99", "then": "Storm" }
+        {
+          "if": "state.weather_code == 0",
+          "then": "Clear"
+        },
+        {
+          "if": "state.weather_code == 1 or state.weather_code == 2",
+          "then": "Partly"
+        },
+        {
+          "if": "state.weather_code == 3",
+          "then": "Cloudy"
+        },
+        {
+          "if": "state.weather_code == 45 or state.weather_code == 48",
+          "then": "Fog"
+        },
+        {
+          "if": "state.weather_code >= 51 and state.weather_code <= 57",
+          "then": "Drizzle"
+        },
+        {
+          "if": "state.weather_code >= 61 and state.weather_code <= 67",
+          "then": "Rain"
+        },
+        {
+          "if": "state.weather_code >= 71 and state.weather_code <= 77",
+          "then": "Snow"
+        },
+        {
+          "if": "state.weather_code >= 80 and state.weather_code <= 82",
+          "then": "Showers"
+        },
+        {
+          "if": "state.weather_code == 85 or state.weather_code == 86",
+          "then": "Snow"
+        },
+        {
+          "if": "state.weather_code >= 95 and state.weather_code <= 99",
+          "then": "Storm"
+        }
       ],
       "else": "Weather"
     },
     "color": "muted"
   },
-  "hosts": ["api.open-meteo.com"],
-  "tags": ["weather", "temperature", "forecast", "open-meteo"]
+  "hosts": [
+    "api.open-meteo.com"
+  ],
+  "tags": [
+    "weather",
+    "temperature",
+    "forecast",
+    "open-meteo"
+  ]
 }

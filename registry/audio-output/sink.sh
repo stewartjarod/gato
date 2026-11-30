@@ -42,7 +42,7 @@ case $1 in
     ;;
   *)
     name=$(sinks | awk '$1 == "*" { $1 = ""; $2 = ""; sub(/^ +/, ""); print; exit }')
-    [ -n "$name" ] || { printf '{"name":"none"}\n'; exit 0; }
+    [ -n "$name" ] || { printf '{"name":"None"}\n'; exit 0; }
     n=$(short "$name")
     [ ${#n} -ge 2 ] || n=Output
     printf '{"name":"%s"}\n' "$n"

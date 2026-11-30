@@ -308,13 +308,13 @@ fn audio_output_state_and_cycling() {
     // No default marker, no sinks, or wpctl failing: a fixed word, and a press does nothing.
     std::fs::remove_file(t.join("rec")).unwrap();
     wpctl_stub(&t, &STATUS.replace("│  *   63.", "│      63."));
-    assert_eq!(run(&s, &t, &t, &[], &[]).1, "{\"name\":\"none\"}\n");
+    assert_eq!(run(&s, &t, &t, &[], &[]).1, "{\"name\":\"None\"}\n");
     wpctl_stub(&t, "Audio\n ├─ Sinks:\n");
-    assert_eq!(run(&s, &t, &t, &[], &[]).1, "{\"name\":\"none\"}\n");
+    assert_eq!(run(&s, &t, &t, &[], &[]).1, "{\"name\":\"None\"}\n");
     run(&s, &t, &t, &["act", "press"], &[]);
     assert!(!t.join("rec").exists());
     stub(&t, "wpctl", "exit 1");
-    assert_eq!(run(&s, &t, &t, &[], &[]).1, "{\"name\":\"none\"}\n");
+    assert_eq!(run(&s, &t, &t, &[], &[]).1, "{\"name\":\"None\"}\n");
 }
 
 #[test]
@@ -576,4 +576,89 @@ fn media_control_maps_inputs_to_playerctl_and_checks_the_player() {
         assert_eq!(go("press", bad, "active"), 2, "{bad:?}");
     }
     assert_eq!(seen(), "");
+}
+
+#[test]
+fn sound_needs_a_runtime_dir_and_never_follows_a_pid_file_symlink() {
+    let t = fresh_tmp("ov");
+    let home = t.join("home");
+    std::fs::create_dir_all(home.join("run")).unwrap();
+    std::fs::create_dir_all(home.join("Music")).unwrap();
+    std::fs::write(home.join("Music/a.wav"), "x").unwrap();
+    let rec = t.join("rec");
+    stub(
+        &t,
+        "pw-play",
+        &format!(
+            "printf 'x\\n' >> {}\nwhile :; do sleep 1; done",
+            rec.display()
+        ),
+    );
+    let s = script("sound", "play.sh");
+    let go = |act: &str, env_run: Option<&Path>| {
+        let mut c = Command::new("/bin/sh");
+        c.arg(&s)
+            .args(["act", act])
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", t.display()))
+            .env("HOME", &home)
+            .env("GATO_INPUT_FILE", "~/Music/a.wav");
+        if let Some(d) = env_run {
+            c.env("XDG_RUNTIME_DIR", d);
+        }
+        c.status().unwrap().code().unwrap()
+    };
+    // No runtime dir, or one that is not a directory: exit 2, nothing played, no /tmp fallback.
+    std::fs::write(t.join("file"), "x").unwrap();
+    for bad in [None, Some(t.join("missing")), Some(t.join("file"))] {
+        assert_eq!(go("play", bad.as_deref()), 2);
+        assert_eq!(go("stop", bad.as_deref()), 2);
+    }
+    assert!(!rec.exists(), "pw-play must not run without a runtime dir");
+    // A normal play leaves one private pid file.
+    let run_dir = home.join("run");
+    assert_eq!(go("play", Some(&run_dir)), 0);
+    let pf = std::fs::read_dir(&run_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(
+        std::fs::metadata(&pf).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let first: u32 = std::fs::read_to_string(&pf)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // A symlink planted at the pid file is replaced, never written through or read.
+    let victim = t.join("victim");
+    std::fs::write(&victim, "keep me\n").unwrap();
+    std::fs::remove_file(&pf).unwrap();
+    std::os::unix::fs::symlink(&victim, &pf).unwrap();
+    assert_eq!(go("play", Some(&run_dir)), 0);
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me\n");
+    assert!(!std::fs::symlink_metadata(&pf)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    let second: u32 = std::fs::read_to_string(&pf)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert_ne!(first, second);
+    // A pid file with junk (not a short line of digits) is ignored and replaced.
+    for junk in ["12 34", "1x", "99999999999999999999", &"7".repeat(500)] {
+        std::fs::write(&pf, junk).unwrap();
+        assert_eq!(go("stop", Some(&run_dir)), 0);
+        assert!(!pf.exists(), "{junk:?}");
+    }
+    assert_eq!(std::fs::read_dir(&run_dir).unwrap().count(), 0);
+    // Clean up the two players that are still running.
+    for pid in [first, second] {
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
 }

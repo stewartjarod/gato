@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "media-control",
-  "description": "Play/pause, next or previous track on the active player; the icon follows the player.",
+  "description": "Play/pause, next, previous or stop on the active player, or on a player you name; the icon follows the player.",
   "controls": [
     "key",
     "dial"

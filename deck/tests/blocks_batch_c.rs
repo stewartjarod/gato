@@ -75,7 +75,10 @@ fn every_action_and_state_key_exists_in_the_shell() {
     assert!(methods.contains(&"lightsToggle".to_string()) && keys.len() >= 10);
     for name in ["lights", "lights-dial", "camera-switch", "prompter"] {
         let b = load(name);
-        assert!(b.get("requires").is_none() && b.get("act").is_none(), "{name}");
+        assert!(
+            b.get("requires").is_none() && b.get("act").is_none(),
+            "{name}"
+        );
         assert_eq!(b["state"]["use"], "gato", "{name}");
         let key = b["state"]["key"].as_str().unwrap();
         if key.starts_with('{') {
@@ -147,5 +150,9 @@ fn dial_and_camera_blocks_wire_their_inputs() {
     let c = load("camera-switch");
     assert_eq!(c["on"]["press"]["method"], "cameraToggle");
     assert_eq!(c["inputs"]["show"]["default"], "camera.off");
+    assert_eq!(
+        c["inputs"]["show"]["values"],
+        serde_json::json!(["camera.off", "camera.inUse"])
+    );
     assert!(c["description"].as_str().unwrap().contains("password"));
 }

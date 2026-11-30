@@ -19,7 +19,9 @@ cpu_sample() { # "total idle" from the first line of /proc/stat
 }
 case $show in
   cpu)
-    a=$(cpu_sample) && sleep 0.3 && b=$(cpu_sample) || { emit CPU 0 "n/a" false; exit 0; }
+    # shellcheck disable=SC2015 # any failing step means N/A, which is the intent of A && B || C here
+    a=$(cpu_sample) && sleep 0.3 && b=$(cpu_sample) || { emit CPU 0 "N/A" false; exit 0; }
+    # shellcheck disable=SC2086 # intentional word splitting: a and b are "total idle" digit pairs
     set -- $a $b
     dt=$(($3 - $1))
     di=$(($4 - $2))
@@ -38,8 +40,8 @@ case $show in
       esac
       [ -n "$total" ] && [ -n "$avail" ] && break
     done < /proc/meminfo
-    case $total$avail in '' | *[!0-9]*) emit RAM 0 "n/a" false; exit 0 ;; esac
-    [ "$total" -gt 0 ] || { emit RAM 0 "n/a" false; exit 0; }
+    case $total$avail in '' | *[!0-9]*) emit RAM 0 "N/A" false; exit 0 ;; esac
+    [ "$total" -gt 0 ] || { emit RAM 0 "N/A" false; exit 0; }
     p=$(((total - avail) * 100 / total))
     [ "$p" -lt 0 ] && p=0
     [ "$p" -gt 100 ] && p=100
@@ -63,7 +65,7 @@ case $show in
         milli=
       done
     fi
-    case $milli in '' | *[!0-9]*) emit Temp 0 "n/a" false; exit 0 ;; esac
+    case $milli in '' | *[!0-9]*) emit Temp 0 "N/A" false; exit 0 ;; esac
     c=$((milli / 1000))
     [ "$c" -gt 150 ] && c=150
     emit Temp "$c" "$c°C" "$([ "$c" -ge 85 ] && echo true || echo false)"

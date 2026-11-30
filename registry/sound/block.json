@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "sound",
-  "description": "Play a sound file; it plays until it ends, hold stops it.",
+  "description": "Play a sound file, detached, until the file ends; hold stops it.",
   "controls": [
     "key"
   ],

@@ -29,7 +29,7 @@
         },
         {
           "path": "sink.sh",
-          "sha256": "dc30136af40924bea05691357dd79e79ac88531ccd6299bba593eb53ff3d618c"
+          "sha256": "753deb2b93b63aabe03de3ca9f3f96317a40f64efa70fcb720f8d3f31702e89a"
         }
       ]
     },
@@ -119,7 +119,7 @@
     },
     {
       "name": "launch",
-      "description": "Launch an app, or switch to its window when it is already open.",
+      "description": "Launch an app, or switch to its window when it is already open. deck.json is the trust boundary: the block runs the program you configure with the arguments you give. The character limits only keep a value from becoming shell code in Omarchy's launcher.",
       "controls": [
         "key"
       ],
@@ -134,15 +134,12 @@
       "paths": [],
       "requires": [
         "omarchy-launch-or-focus",
-        "hyprctl",
-        "jq",
-        "uwsm-app",
-        "setsid"
+        "uwsm-app"
       ],
       "files": [
         {
           "path": "block.json",
-          "sha256": "43523c3a55e6e40d22342324d3f963b1d68fd238574d8cf15867f669a97b426a"
+          "sha256": "ae0b1226d850a592ca06aae6c50d27f13420036e31f7361339d88460af5e965d"
         },
         {
           "path": "launch.sh",
@@ -152,7 +149,7 @@
     },
     {
       "name": "lights",
-      "description": "Key Lights on or off; lit when any light is on. Press toggles all lights, or pick another action.",
+      "description": "Key Lights, lit when any light is on. Press toggles all lights, or pick another action: on, off, brighter, dimmer, warmer or cooler.",
       "controls": [
         "key"
       ],
@@ -171,7 +168,7 @@
       "files": [
         {
           "path": "block.json",
-          "sha256": "689d01cfe2a480eca3640d92f0d0084b4c5e6a4c781d55a255433d545da34622"
+          "sha256": "0d9447019d2e9e2f6002195bd5f20ee8e7eab2a35dacce4c2f1b82b066176afe"
         }
       ]
     },
@@ -204,7 +201,7 @@
     },
     {
       "name": "media-control",
-      "description": "Play/pause, next or previous track on the active player; the icon follows the player.",
+      "description": "Play/pause, next, previous or stop on the active player, or on a player you name; the icon follows the player.",
       "controls": [
         "key",
         "dial"
@@ -226,7 +223,7 @@
       "files": [
         {
           "path": "block.json",
-          "sha256": "eb47f67bffd93f02f950518e0ad9c901d041df5c8908508e9d815d18ddacd143"
+          "sha256": "c3b7ab215df2163021feb1bed8c0d25da4e7f9dffe4922bb02765347726ab3c9"
         },
         {
           "path": "media.sh",
@@ -365,13 +362,13 @@
       "files": [
         {
           "path": "block.json",
-          "sha256": "960d9b537a852f4763cdbb1ba95bc36dadf3926bc72e4956c088f9bb7f682dd5"
+          "sha256": "22af634b28c9e0ed7b7a20f1d54fd5c0c2a90e9d0248a8528cca8970678e43e5"
         }
       ]
     },
     {
       "name": "sound",
-      "description": "Play a sound file; it plays until it ends, hold stops it.",
+      "description": "Play a sound file, detached, until the file ends; hold stops it.",
       "controls": [
         "key"
       ],
@@ -390,11 +387,11 @@
       "files": [
         {
           "path": "block.json",
-          "sha256": "1726cc8ea9eea512678e9ced4b7a8c2088873de937818fcb5a237c07e7066de7"
+          "sha256": "a6dbc36afa7834d51406da8f488efb154f65e4a67b16808aba79c4f4d70f1d9d"
         },
         {
           "path": "play.sh",
-          "sha256": "db0b660e78ab01d830b681c39b7b382ec513c243b56ed501dd6995fd6af1da4e"
+          "sha256": "5029677ea17b830c2f7969d1a508d3f613261e268e2021a1d1ee1311291b0882"
         }
       ]
     },
@@ -422,17 +419,17 @@
       "files": [
         {
           "path": "block.json",
-          "sha256": "6cb2b9e9bc2de0550bc0723ec74ac658ed7f6da154a83806c3700ff666658fa0"
+          "sha256": "df5abcd6940a58eb85495159aa82129c1be99835e076b874e4b43970295b8781"
         },
         {
           "path": "stats.sh",
-          "sha256": "aa1d5f7399e59e6f35618772ddab576fb94e3a9013aa6f72acf2229b40a4837f"
+          "sha256": "403846d8d45ff9b04cceece6c6a33047890acf28ce5ce146eecb97ae25bc2ef0"
         }
       ]
     },
     {
       "name": "timer",
-      "description": "Countdown timer (a pomodoro by default): press starts or pauses, hold resets; at zero it shows done and notifies once. Give each timer key its own id.",
+      "description": "Countdown timer (a pomodoro by default): press starts or pauses, hold resets. It notifies once when it reaches zero while the key is on screen; otherwise it shows Done when you come back. Give each timer key its own id.",
       "controls": [
         "key"
       ],
@@ -453,11 +450,11 @@
       "files": [
         {
           "path": "block.json",
-          "sha256": "60eb8410b40bade047958b3c4accd15f7aaeeba5112b284d10fed45ed913f443"
+          "sha256": "25efaf2ba24774d4bad1e687479aaba3b9d8115b0b5c6202d68d7bd4ecb0b8ad"
         },
         {
           "path": "timer.sh",
-          "sha256": "9629924bd7eb9eb5374a21852415d9c234705bf945b025f44e63f95e178ec043"
+          "sha256": "a6377e939ce537ad535e64a5c07e9fb90a5429ca00139f1ffceee37a52412604"
         }
       ]
     },
@@ -511,7 +508,7 @@
       "files": [
         {
           "path": "block.json",
-          "sha256": "6ba434f8c17ca0181f5f91c2092b6d4d9c1265506ad123c3cc643a92b6b1bcfc"
+          "sha256": "6d693251f39e40ca17c944cd02321d7cf1d93742f23c0ea13e8b73aec78e0f2a"
         }
       ]
     }

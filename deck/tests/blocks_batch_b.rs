@@ -15,6 +15,7 @@ use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 fn block_dir(block: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -23,12 +24,13 @@ fn block_dir(block: &str) -> PathBuf {
 }
 
 /// A folder with a recording `notify-send` stub, first on PATH so no test can raise a real
-/// notification. It appends its arguments, one per line, to `$GATO_REC` when that is set.
+/// notification. It appends its arguments, one per line, to `$GATO_REC` when that is set. Built once
+/// per test binary: the tests run on threads, and a shared temp name raced on a fresh checkout.
 fn stub_bin() -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("batch-b-stubs");
-    std::fs::create_dir_all(&d).unwrap();
-    let f = d.join("notify-send");
-    if !f.exists() {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("batch-b-stubs");
+        std::fs::create_dir_all(&d).unwrap();
         let tmp = d.join(format!("n{}", std::process::id()));
         std::fs::write(
             &tmp,
@@ -36,9 +38,10 @@ fn stub_bin() -> PathBuf {
         )
         .unwrap();
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::rename(&tmp, &f).unwrap();
-    }
-    d
+        std::fs::rename(&tmp, d.join("notify-send")).unwrap();
+        d
+    })
+    .clone()
 }
 
 fn command(block: &str, file: &str, run: &Path, args: &[&str], inputs: &[(&str, &str)]) -> Command {
@@ -90,11 +93,21 @@ fn system_stats_prints_one_bounded_metric_for_every_input() {
         let n = v["value"].as_i64().unwrap();
         assert!((0..=150).contains(&n), "{v}");
         let text = v["text"].as_str().unwrap();
-        assert!(text == "n/a" || text.starts_with(&n.to_string()), "{v}");
+        assert!(text == "N/A" || text.starts_with(&n.to_string()), "{v}");
         assert!(v["hot"].is_boolean(), "{v}");
         assert_eq!(v.as_object().unwrap().len(), 4);
     }
     assert!(go("ram")["text"].as_str().unwrap().ends_with('%'));
+}
+
+/// Whole seconds of /proc/uptime, the clock the timer's end times are on.
+fn uptime() -> u64 {
+    let s = std::fs::read_to_string("/proc/uptime").unwrap();
+    s.split(|c: char| c == '.' || c == ' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
 }
 
 fn state_file(run: &Path, id: &str) -> PathBuf {
@@ -171,7 +184,7 @@ fn timer_starts_pauses_resumes_resets_and_finishes() {
     std::fs::write(&f, "running 1\n").unwrap();
     assert_eq!(
         text_status(&first_line(&t, "default", "25")),
-        ("done".into(), "done".into())
+        ("Done".into(), "done".into())
     );
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "done\n");
     assert_eq!(text_status(&first_line(&t, "default", "25")).1, "done");
@@ -266,7 +279,7 @@ fn timer_minutes_and_state_numbers_never_hit_octal_or_overflow() {
         ("paused 99999999999999999999", ("05:00", "idle")),
         ("paused 99999", ("05:00", "paused")),
         ("running 99999999999999999999", ("05:00", "idle")),
-        ("running 0000000001", ("done", "done")),
+        ("running 0000000001", ("Done", "done")),
     ] {
         std::fs::write(&f, format!("{line}\n")).unwrap();
         let (text, status) = text_status(&first_line(&t, "s", "5"));
@@ -307,7 +320,7 @@ fn timer_without_a_runtime_dir_shows_an_error_and_presses_do_nothing() {
         let _ = child.wait();
         assert_eq!(
             text_status(&json_line(&line)),
-            ("no dir".into(), "error".into())
+            ("No dir".into(), "error".into())
         );
     }
     assert!(!t.join("missing").exists());
@@ -320,7 +333,8 @@ fn timer_notifies_once_with_safe_text_when_it_reaches_zero() {
     let run = t.join("run");
     std::fs::create_dir(&run).unwrap();
     let go = |id: &str, label: &str| {
-        std::fs::write(state_file(&run, id), "running 1\n").unwrap();
+        // Ended a second ago: fresh enough to notify.
+        std::fs::write(state_file(&run, id), format!("running {}\n", uptime() - 1)).unwrap();
         let mut child = command(
             "timer",
             "timer.sh",
@@ -520,4 +534,79 @@ fn weather_maps_the_wmo_codes_to_fixed_words() {
             "{t}"
         );
     }
+}
+
+/// Read `n` stream lines (one per second), then stop the script and let a background notify finish.
+fn ticks(run: &Path, id: &str, n: usize, rec: &Path) -> Vec<Value> {
+    let mut child = command(
+        "timer",
+        "timer.sh",
+        run,
+        &[],
+        &[("ID", id), ("LABEL", "Focus")],
+    )
+    .env("GATO_REC", rec)
+    .stdout(Stdio::piped())
+    .spawn()
+    .unwrap();
+    let mut r = BufReader::new(child.stdout.take().unwrap());
+    let mut v = Vec::new();
+    for _ in 0..n {
+        let mut l = String::new();
+        r.read_line(&mut l).unwrap();
+        v.push(json_line(&l));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    v
+}
+
+#[test]
+fn timer_does_not_notify_for_a_stale_expiry() {
+    let t = fresh_tmp("ts");
+    let rec = t.join("rec");
+    let run = t.join("run");
+    std::fs::create_dir(&run).unwrap();
+    // Ended long ago (a page change hid the key): shows Done, moves to done, says nothing.
+    for end in [1, uptime().saturating_sub(60), uptime().saturating_sub(11)] {
+        std::fs::write(state_file(&run, "s"), format!("running {end}\n")).unwrap();
+        for v in ticks(&run, "s", 2, &rec) {
+            assert_eq!(text_status(&v), ("Done".into(), "done".into()));
+        }
+        assert_eq!(
+            std::fs::read_to_string(state_file(&run, "s")).unwrap(),
+            "done\n"
+        );
+    }
+    assert!(!rec.exists(), "a stale flip must not notify");
+}
+
+#[test]
+fn timer_that_cannot_save_done_does_not_notify_on_every_tick() {
+    // A folder nobody can write to: root ignores the mode, so a CI container skips this.
+    // SAFETY: plain libc call.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let t = fresh_tmp("tw");
+    let rec = t.join("rec");
+    let run = t.join("run");
+    std::fs::create_dir(&run).unwrap();
+    std::fs::write(state_file(&run, "w"), format!("running {}\n", uptime() - 1)).unwrap();
+    std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let got = ticks(&run, "w", 3, &rec);
+    std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o700)).unwrap();
+    for v in got {
+        assert_eq!(text_status(&v), ("Done".into(), "done".into()));
+    }
+    assert!(!rec.exists(), "no notification while done cannot be saved");
+    assert!(std::fs::read_to_string(state_file(&run, "w"))
+        .unwrap()
+        .starts_with("running "));
+    assert_eq!(
+        std::fs::read_dir(&run).unwrap().count(),
+        1,
+        "no temp file left"
+    );
 }

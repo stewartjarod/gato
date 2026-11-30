@@ -26,7 +26,23 @@
   "render": {
     "icon": "glyph:󰄀",
     "title": "{input.label}",
-    "caption": "{input.mode}",
+    "caption": {
+      "when": [
+        {
+          "if": "input.mode == 'smart'",
+          "then": "Smart"
+        },
+        {
+          "if": "input.mode == 'region'",
+          "then": "Region"
+        },
+        {
+          "if": "input.mode == 'windows'",
+          "then": "Windows"
+        }
+      ],
+      "else": "Full"
+    },
     "color": "muted"
   },
   "on": {
