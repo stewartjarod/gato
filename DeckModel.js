@@ -656,12 +656,23 @@ var HTTP_HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/
 // Headers an http action may not set (HTTP_RESERVED_HEADERS in deck/src/config.rs), lower case.
 var HTTP_RESERVED_HEADERS = ["host", "content-length", "transfer-encoding"]
 
-// Rust's `{:?}` of one char, for the characters a URL check can name.
+// Code point ranges Rust's `{:?}` writes as \u{…}: controls, invisible spaces and format characters,
+// combining marks, surrogates, private use and noncharacters. The shell's JavaScript engine has no \p{…}
+// classes, so this is a table of the ones people paste by accident; rarer ones (combining marks of other
+// scripts, unassigned code points) show raw here and escaped in the daemon.
+var RUST_CHAR_ESCAPED = [
+  [0x00, 0x1f], [0x7f, 0xa0], [0xad, 0xad], [0x300, 0x36f], [0x1680, 0x1680], [0x1ab0, 0x1aff], [0x1dc0, 0x1dff],
+  [0x2000, 0x200f], [0x2028, 0x202f], [0x205f, 0x206f], [0x20d0, 0x20ff], [0x3000, 0x3000], [0xd800, 0xf8ff],
+  [0xfe00, 0xfe0f], [0xfe20, 0xfe2f], [0xfeff, 0xfeff], [0xfff0, 0xfffb], [0xfffe, 0xffff], [0xe0000, 0xe0fff],
+  [0xf0000, 0x10ffff]
+]
+
+// Rust's `{:?}` of one char (one code point), for the characters a URL check can name.
 function rustCharDebug(c) {
   var esc = { "\t": "\\t", "\r": "\\r", "\n": "\\n", "\0": "\\0", "'": "\\'", "\\": "\\\\" }
   if (esc[c] !== undefined) return "'" + esc[c] + "'"
   var code = c.codePointAt(0)
-  if (code < 0x20 || code === 0x7f) return "'\\u{" + code.toString(16) + "}'"
+  if (RUST_CHAR_ESCAPED.some(function (r) { return code >= r[0] && code <= r[1] })) return "'\\u{" + code.toString(16) + "}'"
   return "'" + c + "'"
 }
 
