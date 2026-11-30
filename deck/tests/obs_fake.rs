@@ -398,6 +398,67 @@ fn a_burst_of_studio_mode_events_reads_the_preview_a_bounded_number_of_times() {
     );
 }
 
+/// A flood of OBS events is coalesced: subscribers get the newest state at most every
+/// `FORWARD_EVERY` (50 ms), so ~20 Source events (and redraws) a second, and the last state
+/// always arrives.
+#[test]
+fn a_flood_of_scene_changes_reaches_subscribers_coalesced() {
+    let dir = temp_dir();
+    let fake = Fake::start(Mode::Normal, None);
+    let (_hub, rx) = start(
+        &dir,
+        obs_spec(json!({"port": fake.port.to_string()}), json!({})),
+        None,
+    );
+    wait_state(&rx, Duration::from_secs(10), |v| v["connected"] == true);
+    while rx.try_recv().is_ok() {}
+    // About 400 scene changes a second for 1.5 s (under the 1000/s flood guard).
+    let started = Instant::now();
+    let mut n = 0;
+    while started.elapsed() < Duration::from_millis(1500) {
+        for _ in 0..4 {
+            fake.push(
+                "CurrentProgramSceneChanged",
+                json!({"sceneName": format!("S{n}")}),
+            );
+            n += 1;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    fake.push("CurrentProgramSceneChanged", json!({"sceneName": "Last"}));
+    let mut events = 0;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .expect("the last scene never arrived");
+        match rx.recv_timeout(left) {
+            Ok(Ev::Source { outcome, .. }) => {
+                events += 1;
+                if let LiveOutcome::Ok(r) = &outcome {
+                    if r.data.as_ref().is_some_and(|d| d["scene"] == "Last") {
+                        break;
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(_) => panic!("the last scene never arrived"),
+        }
+    }
+    let secs = started.elapsed().as_secs_f64();
+    assert!(n > 400, "the fake sent a flood: {n}");
+    assert!(
+        (events as f64) <= secs * 20.0 + 5.0,
+        "{events} Source events in {secs:.2} s for {n} scene changes: not coalesced"
+    );
+    // Nothing more trails in after the last state.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !matches!(rx.try_recv(), Ok(Ev::Source { .. })),
+        "no stale state after the newest"
+    );
+}
+
 #[test]
 fn a_request_outside_the_allowlist_never_reaches_obs() {
     let fake = Fake::start(Mode::Normal, None);

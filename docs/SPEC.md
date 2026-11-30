@@ -331,7 +331,9 @@ Rules a block author must know:
   Scenes | Outputs | Ui) → Identified, then `GetCurrentProgramScene`, `GetStreamStatus`, `GetRecordStatus`,
   `GetStudioModeEnabled` (and `GetCurrentPreviewScene` while studio mode is on); after that only the events
   `CurrentProgramSceneChanged`, `CurrentPreviewSceneChanged`, `StreamStateChanged`, `RecordStateChanged` and
-  `StudioModeStateChanged` change the state (no polling). Until identified and read, and whenever the connection is down,
+  `StudioModeStateChanged` change the state (no request polling; the open socket is read with a 100 ms timeout, so an up connection wakes at
+  10 Hz). Subscribers get the newest state at most every 50 ms (`FORWARD_EVERY`, as for streams): a burst of events is
+  coalesced and its last state always delivered; coming up and going down are sent at once. Until identified and read, and whenever the connection is down,
   the state is `{connected: false, scene: "", streaming: false, recording: false, studio: false, preview: ""}`; scene
   names are cut to 256 bytes. With `input`, the connection also subscribes to Inputs events (via Reidentify when a
   following source joins a live connection), reads `GetInputMute` once per followed input and applies

@@ -9,7 +9,9 @@
 //!   uses it, on its own thread; it reconnects after 1 s doubling to 5 min (back to 1 s after a
 //!   connection that lasted 60 s). The daemon loop never waits on it.
 //! - State: `{connected, scene, streaming, recording, studio, preview}`, read once on connect
-//!   and then kept current by events (no polling). `connected: false` while down.
+//!   and then kept current by events (no request polling; the socket is read every 100 ms). A
+//!   burst of events reaches subscribers as the newest state at most every [`FORWARD_EVERY`];
+//!   coming up and going down are immediate. `connected: false` while down.
 //! - Caps: 1 MiB per message, 10 s per request, at most 64 requests waiting, connect and
 //!   handshake deadlines, a ping after 30 s of silence, and a flood guard.
 //! - Actions: only [`REQUESTS`]. They use the source's connection when there is one, else a
@@ -22,7 +24,7 @@ use crate::lan::{self, Resolver};
 use crate::render::LiveOutcome;
 use crate::secrets::Secrets;
 use crate::sources::shared::{self, Emit, OnDrop, Subscribers};
-use crate::sources::stream::Backoff;
+use crate::sources::stream::{Backoff, FORWARD_EVERY};
 use crate::sources::SourceSpec;
 use crate::template::{placeholder_paths, render_str, Scope};
 use serde_json::{json, Map, Value};
@@ -818,6 +820,10 @@ fn serve(
         ..State::default()
     };
     let mut up = false;
+    // What subscribers last got, and when: a burst of events is coalesced into the newest
+    // state at most every FORWARD_EVERY (coming up and going down stay immediate).
+    let mut published = st.clone();
+    let mut published_at = Instant::now();
     loop {
         if conn.stopped() {
             s.close();
@@ -859,7 +865,6 @@ fn serve(
                 ),
             );
         }
-        let before = st.clone();
         let mut read_preview = false;
         match s.poll()? {
             Incoming::Nothing => {}
@@ -903,8 +908,12 @@ fn serve(
                 log::info!("OBS at {}: connected", conn.key.label());
             }
             conn.set_up(&st);
-        } else if up && st != before {
+            published = st.clone();
+            published_at = Instant::now();
+        } else if up && st != published && published_at.elapsed() >= FORWARD_EVERY {
             conn.set_state(&st);
+            published = st.clone();
+            published_at = Instant::now();
         }
         let now = Instant::now();
         if pending.values().any(|(_, deadline)| now >= *deadline) {

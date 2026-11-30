@@ -380,9 +380,13 @@ mod tests {
         }
         assert!(!crate::lan::is_lan_host("169.254.169.254"));
         // https to it is not a LAN request (no proxy bypass, no pinning).
-        assert!(!check_url("https://169.254.169.254/", &hosts).unwrap().is_lan());
+        assert!(!check_url("https://169.254.169.254/", &hosts)
+            .unwrap()
+            .is_lan());
         // The rest of 169.254/16 is still on the user's network.
-        assert!(check_url("http://169.254.10.10/x", &hosts).unwrap().is_lan());
+        assert!(check_url("http://169.254.10.10/x", &hosts)
+            .unwrap()
+            .is_lan());
     }
 
     #[test]

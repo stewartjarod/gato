@@ -275,7 +275,9 @@ A block for a LAN service (Home Assistant, a NAS, n8n) cannot know its address, 
 
 State: `{connected, scene, streaming, recording, studio, preview}` (`scene` and `preview` are scene names, `preview` only
 in studio mode). It is read once when the connection opens (current program scene, stream and record status, studio
-mode and its preview scene) and then kept current by OBS's events, never polled. While OBS is not reachable the state is
+mode and its preview scene) and then kept current by OBS's events, never asked again. A burst of events reaches keys as
+the newest state at most every 50 ms (about 20 redraws a second, the last state always arrives). An open connection
+checks its socket 10 times a second (a wake-up every 100 ms while idle). While OBS is not reachable the state is
 `connected: false` with the other fields empty or false, so a block can grey itself out.
 
 - Params, all optional and all templates of `{input.…}` values: `host` (default `127.0.0.1`), `port` (default `4455`, 1-65535),
