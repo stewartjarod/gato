@@ -6,6 +6,8 @@ All notable changes to this plugin are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
 ### Added
 - **deck:** `when` expressions may compare two fields (`state.workspace == input.n`); numbers and numeric strings compare as numbers, everything else as text. Field-to-literal comparisons are unchanged
 - **deck:** `GATO_CONTROL` (`<serial>:<page-index>:<kind>:<index>`) for block act scripts, and for `program` sources that set `per_control: true` (one source per control; other sources keep sharing)
@@ -96,5 +98,6 @@ These versions were released before this repository was published, so they have 
 - **prompter:** handle monitor changes after derived bindings update
 - **deck:** drop the read-only implicitHeight assignment on DeckField's Loader
 
-[Unreleased]: https://github.com/stewartjarod/gato/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/stewartjarod/gato/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/stewartjarod/gato/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/stewartjarod/gato/releases/tag/v0.3.0
