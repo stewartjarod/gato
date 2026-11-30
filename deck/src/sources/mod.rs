@@ -45,6 +45,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 use stream::StreamHandle;
 
+/// The environment variable naming the control a block script runs for.
+pub const CONTROL_ENV: &str = "GATO_CONTROL";
+
 /// How long an unwanted stream keeps running, so a quick page flip back does not restart it.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
 /// How long an unwanted poll keeps its schedule and last result, so a page flip back within
@@ -82,16 +85,28 @@ pub struct SourceSpec {
 
 impl SourceSpec {
     /// The source a resolved control needs, if any (`gato` state is the daemon's, not a source).
-    pub fn for_control(rc: &ResolvedControl) -> Option<SourceSpec> {
+    /// `control` is the control's `GATO_CONTROL`: a block `program` source with
+    /// `per_control: true` gets it in its environment, which also makes the source the
+    /// control's own (the env is part of the [`SourceKey`]). Other sources are shared by
+    /// identical `(block, inputs)` controls, so they get no control id.
+    pub fn for_control(rc: &ResolvedControl, control: &str) -> Option<SourceSpec> {
         let state = rc.state.as_ref()?;
         if state.behavior == "gato" {
             return None;
         }
+        let per_control = rc.dir.is_some()
+            && state.behavior == "program"
+            && state.params.get("per_control") == Some(&Value::Bool(true));
+        let env = if per_control {
+            vec![(CONTROL_ENV.to_string(), control.to_string())]
+        } else {
+            Vec::new()
+        };
         Some(SourceSpec {
             behavior: state.behavior.clone(),
             params: state.params.clone(),
             dir: rc.dir.clone(),
-            env: Vec::new(),
+            env,
             hosts: rc.hosts.clone(),
             inputs: rc.inputs.clone(),
         })
@@ -230,8 +245,12 @@ fn validate_program(params: &Map<String, Value>) -> Result<(), String> {
     known_params(
         "program",
         params,
-        &["run", "args", "mode", "every", "shell"],
+        &["run", "args", "mode", "every", "shell", "per_control"],
     )?;
+    match params.get("per_control") {
+        None | Some(Value::Bool(_)) => {}
+        Some(_) => return Err("program: 'per_control' must be true or false".into()),
+    }
     let run = match params.get("run") {
         Some(Value::String(s)) if !s.trim().is_empty() => s,
         _ => return Err("program needs a non-empty string 'run'".into()),
@@ -685,6 +704,10 @@ mod tests {
         assert!(ok("mpris", json!({"players": "x"})).is_err());
         assert!(ok("clock", json!({"format": "%H:%M", "date": "%a %d"})).is_ok());
         assert!(ok("clock", json!({"fmt": "%H"})).is_err());
+        assert!(ok("program", json!({"run": "./a", "per_control": true})).is_ok());
+        assert!(ok("program", json!({"run": "./a", "per_control": "yes"}))
+            .unwrap_err()
+            .contains("'per_control' must be true or false"));
         assert!(ok("file", json!({"path": "~/x.json", "format": "kv"})).is_ok());
         assert!(ok("file", json!({"path": "~/x", "format": "yaml"})).is_err());
         assert!(ok("file", json!({"format": "json"})).is_err());
@@ -731,8 +754,8 @@ mod tests {
             &crate::block::BlockStore::load(std::path::Path::new("/nonexistent")),
         )
         .unwrap();
-        assert!(SourceSpec::for_control(&rc).is_none());
+        assert!(SourceSpec::for_control(&rc, "S:0:key:0").is_none());
         rc.state = None;
-        assert!(SourceSpec::for_control(&rc).is_none());
+        assert!(SourceSpec::for_control(&rc, "S:0:key:0").is_none());
     }
 }

@@ -917,7 +917,7 @@ fn block_action_gets_input_and_env() {
     write_script(
         &bdir.join("act.sh"),
         &format!(
-            r#"echo "$#|$0|$1|$2|$3|$GATO_INPUT_REPO|$(pwd)" >> {}"#,
+            r#"echo "$#|$0|$1|$2|$3|$GATO_INPUT_REPO|$(pwd)|$GATO_CONTROL" >> {}"#,
             marker.display()
         ),
     );
@@ -940,7 +940,11 @@ fn block_action_gets_input_and_env() {
     });
     assert_eq!(
         lines(&marker)[0],
-        format!("2|{}|act|press||acme/x|{}", script.display(), cwd.display())
+        format!(
+            "2|{}|act|press||acme/x|{}|{SERIAL}:0:key:0",
+            script.display(),
+            cwd.display()
+        )
     );
 
     inputs
@@ -960,7 +964,7 @@ fn block_action_gets_input_and_env() {
     assert_eq!(
         lines(&marker)[1],
         format!(
-            "2|{}|act|custom||acme/x|{}",
+            "2|{}|act|custom||acme/x|{}|{SERIAL}:0:key:0",
             script.display(),
             cwd.display()
         )
@@ -978,7 +982,11 @@ fn block_action_gets_input_and_env() {
     );
     assert_eq!(
         lines(&marker)[2],
-        format!("3|{}|act|cw|3|acme/d|{}", script.display(), cwd.display())
+        format!(
+            "3|{}|act|cw|3|acme/d|{}|{SERIAL}:0:dial:0",
+            script.display(),
+            cwd.display()
+        )
     );
 
     handle.stop();

@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "name": "per-control",
+  "description": "Fixture: a program source run once per control, with GATO_CONTROL set.",
+  "controls": ["key"],
+  "inputs": { "label": { "type": "string", "default": "T" } },
+  "state": { "use": "program", "run": "./tick.sh", "mode": "stream", "per_control": true },
+  "render": { "title": "{input.label}", "value": "{state.text}" },
+  "on": { "press": { "type": "block" } }
+}

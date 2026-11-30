@@ -1707,6 +1707,7 @@ impl Daemon {
             cx.ticks,
             &rc.inputs,
             self.hub.base_path(),
+            &crate::controls::control_env(&cx.id),
         ))
     }
 

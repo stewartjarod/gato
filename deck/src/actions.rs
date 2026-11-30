@@ -735,6 +735,7 @@ mod tests {
             None,
             &inputs,
             "/usr/bin:/bin".as_ref(),
+            "S:0:key:0",
         );
         let started = Instant::now();
         run_steps(

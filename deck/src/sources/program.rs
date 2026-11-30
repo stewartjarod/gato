@@ -8,7 +8,8 @@
 //!   doubling to 5 min, reset once a run lasted 60 s.
 //!
 //! Block programs run with cwd = the block folder, `PATH` = the daemon's plus `~/.local/bin`,
-//! and every input in `GATO_INPUT_<NAME>`. Secrets (`"secret:<name>"`) are resolved on the
+//! and every input in `GATO_INPUT_<NAME>`. A `per_control: true` source also gets
+//! `GATO_CONTROL` (see [`super::SourceSpec::for_control`]); act scripts always do. Secrets (`"secret:<name>"`) are resolved on the
 //! worker thread right before the spawn and only ever reach the environment: an `args`
 //! template that mentions a secret input renders it as the empty string. `run` takes no
 //! placeholder (validation), only `{{`.
@@ -210,7 +211,7 @@ fn block_env(inputs: &BTreeMap<String, Value>, base_path: &OsStr) -> Vec<(String
 
 /// A block's own script run by a `block` action: `<script> act <input> [ticks]`, no shell, with
 /// cwd = the block folder and the same `PATH` and `GATO_INPUT_*` environment as its program
-/// sources. Inputs never reach argv.
+/// sources, plus `GATO_CONTROL` (`control`, the control that fired). Inputs never reach argv.
 pub fn act_plan(
     dir: &Path,
     script: &Path,
@@ -218,13 +219,19 @@ pub fn act_plan(
     ticks: Option<u8>,
     inputs: &BTreeMap<String, Value>,
     base_path: &OsStr,
+    control: &str,
 ) -> Plan {
     let mut args = vec!["act".to_string(), input.to_string()];
     args.extend(ticks.map(|t| t.to_string()));
+    let mut env = block_env(inputs, base_path);
+    env.push((
+        super::CONTROL_ENV.to_string(),
+        EnvValue::Plain(control.to_string()),
+    ));
     Plan {
         launch: Launch::Argv(script.to_path_buf(), args),
         cwd: Some(dir.to_path_buf()),
-        env: block_env(inputs, base_path),
+        env,
         mode: Mode::Poll,
         every: DEFAULT_EVERY,
     }

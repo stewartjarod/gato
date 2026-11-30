@@ -18,6 +18,12 @@ use std::collections::{BTreeMap, HashMap};
 /// One control: (serial, page, control kind, index). Kinds are `key`, `dial`, `strip`, `pedal`.
 pub type ControlId = (String, usize, &'static str, u8);
 
+/// `GATO_CONTROL` for a control: `<serial>:<page-index>:<kind>:<index>` (page and index from 0).
+/// Stable while the deck layout is unchanged; reordering pages renumbers it.
+pub fn control_env(id: &ControlId) -> String {
+    format!("{}:{}:{}:{}", id.0, id.1, id.2, id.3)
+}
+
 /// A failed control: the block it uses (if any) and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControlError {
@@ -115,7 +121,7 @@ impl Controls {
                         }
                     }
                 }
-                if let Some(spec) = SourceSpec::for_control(rc) {
+                if let Some(spec) = SourceSpec::for_control(rc, &control_env(&id)) {
                     let key = spec.key();
                     self.labels
                         .entry(key.clone())
@@ -222,6 +228,44 @@ mod tests {
         assert_eq!(c.gato[&id(1)], "lights.on");
         assert!(c.resolved[&id(2)].is_ok());
         assert!(c.sources.is_empty());
+    }
+
+    #[test]
+    fn per_control_program_sources_get_their_own_source_and_gato_control() {
+        let keys = json!({
+            "0": {"use": "per-control"}, "1": {"use": "per-control"},
+            "2": {"use": "github-ci", "with": {"repo": "a/b"}},
+            "3": {"use": "github-ci", "with": {"repo": "a/b"}}
+        });
+        let f = parse(
+            &json!({"version": 2, "decks": {"S1": {"pages": [{"keys": {}}, {"keys": keys}]}}})
+                .to_string(),
+        )
+        .unwrap();
+        let c = resolve_file(Some(&f), &store());
+        let env = |i: u8| {
+            let key = &c.sources[&("S1".to_string(), 1, "key", i)];
+            c.specs[key].env.clone()
+        };
+        assert_eq!(
+            env(0),
+            vec![("GATO_CONTROL".to_string(), "S1:1:key:0".to_string())]
+        );
+        assert_eq!(
+            env(1),
+            vec![("GATO_CONTROL".to_string(), "S1:1:key:1".to_string())]
+        );
+        // Without the opt-in, identical controls still share one source and get no id.
+        assert_eq!(env(2), vec![]);
+        assert_eq!(
+            c.sources[&("S1".to_string(), 1, "key", 2)],
+            c.sources[&("S1".to_string(), 1, "key", 3)]
+        );
+        assert_eq!(c.specs.len(), 3);
+        assert_eq!(
+            control_env(&("S9".to_string(), 0, "dial", 3)),
+            "S9:0:dial:3"
+        );
     }
 
     #[test]

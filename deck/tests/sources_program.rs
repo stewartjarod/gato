@@ -656,3 +656,27 @@ fn dropping_the_hub_kills_streams() {
     }
     assert!(!pid_alive(&pid), "child {pid} outlived the hub");
 }
+
+#[test]
+fn a_per_control_source_sees_its_gato_control() {
+    let dir = temp_dir("per-control");
+    write_script(
+        &dir.join("p.sh"),
+        r#"printf '{"text":"%s"}' "$GATO_CONTROL""#,
+    );
+    let mut spec = program(
+        &dir,
+        json!({"run": "./p.sh", "every": 60, "per_control": true}),
+        &[],
+    );
+    let shared = spec.clone();
+    spec.env = vec![("GATO_CONTROL".into(), "S1:2:key:7".into())];
+    assert_ne!(
+        spec.key(),
+        shared.key(),
+        "the control id is part of the key"
+    );
+    let (_hub, _key, rx) = start(&dir, spec);
+    let (_, out) = next_source(&rx, Duration::from_secs(5)).expect("a report");
+    assert_eq!(text_of(&out).as_deref(), Some("S1:2:key:7"));
+}
