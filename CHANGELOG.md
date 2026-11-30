@@ -6,9 +6,6 @@ All notable changes to this plugin are listed here. The format follows
 
 ## [Unreleased]
 
-### Added
-- **registry:** blocks `launch`, `open-url`, `media-control`, `audio-output`, `sound`, `screenshot`, `system-stats`, `timer`, `weather`, `lights`, `lights-dial`, `camera-switch` and `prompter`
-
 ## [0.3.0] - 2026-11-30
 
 ### Added
@@ -21,7 +18,7 @@ All notable changes to this plugin are listed here. The format follows
 - **editor:** the key inspector picks a block and its inputs, and pages get an Apps row; `deck.json` v2 is validated like the daemon does
 - **docs:** `docs/BLOCKS.md`, a short guide to writing blocks
 - **cli:** the `gato` command (the gato-deck binary run as `gato`) for people and agents: `search`, `info`, `add` (first-party `registry/` or `owner/repo#item` pinned to a commit, shown before install), `remove`, `set`, `unset`, `page`, `check`, `show`, `render` (offline PNG preview), `ctl` and `secret`, all with `--json`
-- **registry:** first-party blocks: clock, github-ci, mic-toggle, now-playing and volume
+- **registry:** first-party blocks: clock, github-ci, mic-toggle, now-playing, volume, launch, open-url, media-control, audio-output, sound, screenshot, system-stats, timer, weather, lights, lights-dial, camera-switch and prompter
 - **agents:** an agent skill (`skills/gato`, opt-in link from `setup.sh`), `llms.txt` and an agent section in `AGENTS.md`
 - **cli:** `gato doctor [--fix] [--json]` checks the daemon, deck permissions, udev rule, deck.json, block requirements, Key Lights and camera; `--fix` only restarts gato-deck
 

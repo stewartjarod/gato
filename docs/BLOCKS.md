@@ -312,8 +312,17 @@ above apply to anything an agent passes in: values from outside never go in opti
 `gato ctl press` runs the real action.
 
 Registry note, `timer`: one clock per `id` input (state lives in `$XDG_RUNTIME_DIR/gato-timer-<id>`), so give each timer key
-its own `id`. At zero the key shows `done` (urgent) and `notify-send` fires once; without a runtime directory the key shows
-`no dir`.
+its own `id`. It notifies once (`notify-send`) when it reaches zero while the key is on screen, because sources run only for
+visible controls; otherwise it shows `Done` (urgent) when you come back, and a timer more than about 10 seconds overdue never
+notifies. Without a runtime directory the key shows `No dir`. `sound` keeps its pid file in the same directory.
+
+Registry note, scripts: the `registry/` scripts are POSIX sh plus coreutils and util-linux (`timeout`, `readlink -e`,
+`cksum`, fractional `sleep`), and `requires` lists only programs outside that base set (`notify-send`, `xdg-open`,
+`pw-play`, `wpctl`, `playerctl`, `gh`, and Omarchy's own commands). `launch` runs the program you configure with the
+arguments you give: `deck.json` is the trust boundary, and its character limits only stop shell injection through Omarchy's
+launcher. `sound` plays detached until the file ends, and hold stops it. `timer` and `sound` keep state under
+`$XDG_RUNTIME_DIR` (mode 0600, replaced rather than followed through a symlink); that protects against stray files, not
+against another process running as you, which can do anything these keys can.
 
 ## Test a block without a deck
 
