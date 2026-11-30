@@ -980,3 +980,8 @@ test("casOutcome: a write refused for size names it and never re-applies (H8)", 
 test("importReadError: exit 4 says symlink or permission", () => {
   assert.match(D.importReadError(4, "/x/a.json"), /could not open \/x\/a\.json \(a symlink is not followed, or no permission\)/i)
 })
+
+test("when expressions: same parse verdicts as the daemon (tests/fixtures/deck-v2/expr-cases.json)", () => {
+  const cases = readJson(path.join(V2, "expr-cases.json")).cases
+  for (const c of cases) assert.equal(D.exprError(c.expr), c.expect, c.expr)
+})

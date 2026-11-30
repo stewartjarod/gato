@@ -1,0 +1,22 @@
+{
+  "about": "when/if expression parse verdicts shared by deck/src/template.rs and DeckModel.js: expect null parses, otherwise the exact error",
+  "cases": [
+    { "expr": "state.v == 'a' and not (x or y)", "expect": null },
+    { "expr": "state.a == state.b", "expect": null },
+    { "expr": "state.workspace == input.n", "expect": null },
+    { "expr": "state.x > state.y or input.a <= state.b", "expect": null },
+    { "expr": "not (state.a != input.b)", "expect": null },
+    { "expr": "state.a == 3", "expect": null },
+    { "expr": "state.a == null", "expect": null },
+    { "expr": "state.a == true", "expect": null },
+    { "expr": "a ==", "expect": "expected a literal or field at position 4" },
+    { "expr": "state.a == (", "expect": "expected a literal or field at position 11" },
+    { "expr": "state.a == and", "expect": "expected a literal or field at position 11" },
+    { "expr": "state.a == not", "expect": "expected a literal or field at position 11" },
+    { "expr": "state.a == or", "expect": "expected a literal or field at position 11" },
+    { "expr": "state.a == state.b == state.c", "expect": "unexpected input at position 19" },
+    { "expr": "3 == state.a", "expect": "unexpected input at position 2" },
+    { "expr": "a b", "expect": "unexpected input at position 2" },
+    { "expr": "state.a == 'x", "expect": "unterminated string at position 11" }
+  ]
+}

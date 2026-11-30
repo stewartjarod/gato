@@ -425,7 +425,7 @@ function exprError(s) {
   }
   var isLit = function (t) { return t && (t.t === "num" || t.t === "str" || (t.t === "id" && (t.w === "true" || t.w === "false" || t.w === "null"))) }
   var literal = function () {
-    if (!isLit(toks[pos])) return "expected a literal at position " + here()
+    if (!isLit(toks[pos])) return "expected a literal or field at position " + here()
     pos++
     return null
   }
@@ -471,7 +471,13 @@ function exprError(s) {
     if (t && t.t === "id" && (t.w === "true" || t.w === "false" || t.w === "null")) return literal()
     if (t && t.t === "id" && t.w !== "and" && t.w !== "or" && t.w !== "not") {
       pos++
-      if (toks[pos] && toks[pos].t === "op") { pos++; return literal() }
+      if (toks[pos] && toks[pos].t === "op") {
+        pos++
+        // The right side may be another field (`state.a == input.b`).
+        var r = toks[pos]
+        if (r && r.t === "id" && ["true", "false", "null", "and", "or", "not"].indexOf(r.w) < 0) { pos++; return null }
+        return literal()
+      }
       return null
     }
     if (t && (t.t === "num" || t.t === "str")) return literal()

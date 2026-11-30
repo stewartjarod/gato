@@ -539,6 +539,13 @@ pub enum Expr {
         op: Op,
         lit: Value,
     },
+    /// `field OP field`: numbers (or numeric strings) on both sides compare as numbers, other
+    /// values as text; null or missing ones only by `==`/`!=`.
+    CmpFields {
+        lhs: String,
+        op: Op,
+        rhs: String,
+    },
     Not(Box<Expr>),
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
@@ -707,7 +714,7 @@ impl Parser {
                 self.pos += 1;
                 Ok(v)
             }
-            None => Err(format!("expected a literal at position {at}")),
+            None => Err(format!("expected a literal or field at position {at}")),
         }
     }
 
@@ -732,8 +739,21 @@ impl Parser {
                 self.pos += 1;
                 if let Some(Tok::Op(op)) = self.peek().cloned() {
                     self.pos += 1;
-                    let lit = self.literal()?;
-                    Ok(Expr::Cmp { field: w, op, lit })
+                    match self.peek().cloned() {
+                        Some(Tok::Ident(rhs))
+                            if !matches!(
+                                rhs.as_str(),
+                                "true" | "false" | "null" | "and" | "or" | "not"
+                            ) =>
+                        {
+                            self.pos += 1;
+                            Ok(Expr::CmpFields { lhs: w, op, rhs })
+                        }
+                        _ => {
+                            let lit = self.literal()?;
+                            Ok(Expr::Cmp { field: w, op, lit })
+                        }
+                    }
                 } else {
                     Ok(Expr::Field(w))
                 }
@@ -795,6 +815,48 @@ fn compare(lhs: Option<Value>, op: Op, rhs: &Value) -> bool {
     }
 }
 
+/// A number, or a string that reads as a finite number.
+fn numeric(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok().filter(|f| f.is_finite()),
+        _ => None,
+    }
+}
+
+/// A scalar as text for comparing (`null`, lists and objects have none).
+fn scalar_text(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+/// `field OP field`. Both numeric: as numbers; both scalars: as text; anything else (null,
+/// missing, lists, objects) is only equal to an identical value and has no order.
+fn compare_fields(lhs: Option<Value>, op: Op, rhs: Option<Value>) -> bool {
+    use std::cmp::Ordering;
+    let (lhs, rhs) = (lhs.unwrap_or(Value::Null), rhs.unwrap_or(Value::Null));
+    let ord = match (numeric(&lhs), numeric(&rhs)) {
+        (Some(a), Some(b)) => a.partial_cmp(&b),
+        _ => match (scalar_text(&lhs), scalar_text(&rhs)) {
+            (Some(a), Some(b)) => Some(a.cmp(&b)),
+            _ => None,
+        },
+    };
+    let eq = ord == Some(Ordering::Equal) || (ord.is_none() && lhs == rhs);
+    match op {
+        Op::Eq => eq,
+        Op::Ne => !eq,
+        Op::Lt => ord == Some(Ordering::Less),
+        Op::Le => matches!(ord, Some(Ordering::Less | Ordering::Equal)),
+        Op::Gt => ord == Some(Ordering::Greater),
+        Op::Ge => matches!(ord, Some(Ordering::Greater | Ordering::Equal)),
+    }
+}
+
 /// Evaluate an expression. Missing fields are falsy and fail every ordering
 /// comparison (`==` against `null` is true for a missing field).
 pub fn eval(e: &Expr, scope: &Scope) -> bool {
@@ -802,6 +864,9 @@ pub fn eval(e: &Expr, scope: &Scope) -> bool {
         Expr::Field(p) => truthy(scope.lookup(p).as_ref()),
         Expr::Lit(v) => truthy(Some(v)),
         Expr::Cmp { field, op, lit } => compare(scope.lookup(field), *op, lit),
+        Expr::CmpFields { lhs, op, rhs } => {
+            compare_fields(scope.lookup(lhs), *op, scope.lookup(rhs))
+        }
         Expr::Not(x) => !eval(x, scope),
         Expr::And(a, b) => eval(a, scope) && eval(b, scope),
         Expr::Or(a, b) => eval(a, scope) || eval(b, scope),
@@ -1158,6 +1223,115 @@ mod tests {
         assert!(err.contains("position 9"), "{err}");
         assert!(parse_expr("state.v == 1 )").is_err());
         assert!(parse_expr("state.v == 'x").is_err());
+    }
+
+    /// Field-vs-literal verdicts as they were before field-vs-field comparisons existed.
+    #[test]
+    fn field_vs_literal_results_are_pinned() {
+        let state = json!({"n": 3, "s": "10", "t": "abc", "b": true, "z": null, "f": 2.5});
+        let input: BTreeMap<String, Value> = [("n".to_string(), json!("3"))].into();
+        let s = Scope {
+            state: &state,
+            input: &input,
+        };
+        let t = |src: &str| eval(&parse_expr(src).unwrap(), &s);
+        let cases = [
+            ("state.n == 3", true),
+            ("state.n == 3.0", true),
+            ("state.n != 3", false),
+            ("state.n < 4", true),
+            ("state.n >= 3", true),
+            ("state.n > 3", false),
+            ("state.n == '3'", false),
+            ("state.n < '4'", false),
+            ("state.s == 10", false),
+            ("state.s > 9", false),
+            ("state.s == '10'", true),
+            ("state.s < '9'", true),
+            ("state.t > 'abb'", true),
+            ("state.t <= 'abc'", true),
+            ("state.b == true", true),
+            ("state.b != false", true),
+            ("state.b > 0", false),
+            ("state.z == null", true),
+            ("state.z != null", false),
+            ("state.z < 1", false),
+            ("state.missing == null", true),
+            ("state.missing != 0", true),
+            ("state.f > 2", true),
+            ("state.f == -2.5", false),
+            ("input.n == '3'", true),
+            ("input.n == 3", false),
+            ("input.n", true),
+        ];
+        for (src, want) in cases {
+            assert_eq!(t(src), want, "{src}");
+        }
+    }
+
+    /// The shared parse verdicts (tests/fixtures/deck-v2/expr-cases.json, also run by
+    /// tests/deck.test.js against DeckModel.js).
+    #[test]
+    fn expression_parse_verdicts_match_the_shared_table() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/fixtures/deck-v2/expr-cases.json");
+        let table: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for c in table["cases"].as_array().unwrap() {
+            let src = c["expr"].as_str().unwrap();
+            let got = parse_expr(src).err();
+            assert_eq!(got.as_deref(), c["expect"].as_str(), "{src}");
+        }
+    }
+
+    #[test]
+    fn a_comparison_may_have_a_field_on_both_sides() {
+        let state = json!({
+            "a": 3, "b": 3, "c": 10, "s9": "9", "s10": "10", "x": "abc", "y": "abd",
+            "t": true, "u": "true", "z": null, "num": "3"
+        });
+        let input: BTreeMap<String, Value> = [
+            ("n".to_string(), json!("3")),
+            ("w".to_string(), json!("abc")),
+        ]
+        .into();
+        let s = Scope {
+            state: &state,
+            input: &input,
+        };
+        let t = |src: &str| eval(&parse_expr(src).unwrap(), &s);
+        let cases = [
+            // numbers and numeric strings compare as numbers
+            ("state.a == state.b", true),
+            ("state.a < state.c", true),
+            ("state.c > state.a", true),
+            ("state.s9 < state.s10", true),
+            ("state.a == input.n", true),
+            ("state.num == input.n", true),
+            ("state.c >= input.n", true),
+            ("state.a != input.n", false),
+            // otherwise as strings
+            ("state.x < state.y", true),
+            ("state.x == input.w", true),
+            ("state.x != input.w", false),
+            ("state.s10 < state.x", true),
+            ("state.t == state.u", true),
+            // null or missing: only == / != (equal when both are absent), no ordering
+            ("state.z == state.missing", true),
+            ("state.z != state.a", true),
+            ("state.z < state.a", false),
+            ("state.missing >= state.missing", false),
+            ("state.a == state.missing", false),
+            // combined with the rest of the grammar
+            ("state.a == input.n and not state.x == state.y", true),
+            ("(state.c < state.a) or state.x < state.y", true),
+        ];
+        for (src, want) in cases {
+            assert_eq!(t(src), want, "{src}");
+        }
+        assert!(parse_expr("state.a == and").is_err());
+        assert!(parse_expr("state.a == not").is_err());
+        let err = parse_expr("state.a == (").unwrap_err();
+        assert_eq!(err, "expected a literal or field at position 11");
     }
 
     #[test]
