@@ -101,7 +101,7 @@ Trigger → Elgato menu rows) are repointed.
 | Teleprompter scripts | `~/.local/share/omarchy-gato/scripts/` | user / PrompterTab |
 | Deck config (decks by serial → model → pages → keys/dials/strip/pedals; brightness; sleep timeout; top-level `handBack`) | `~/.config/omarchy/gato/deck.json` | DeckService's store; written by the DeckTab editor and by the `gato` command, which share `deck.json.lock` |
 | Session memory (last tab, Screen-off flag) | `~/.local/state/gato/state.json` | Service |
-| Daemon variables (`var` state, `set`/`toggle`/`add` actions, the `var` op); a file that cannot be read as variables is renamed `vars.json.bad` and the daemon starts with none | `$XDG_STATE_HOME/gato/vars.json` (default `~/.local/state/gato/`) | gato-deck, at most one write a second (and at stop) |
+| Daemon variables (`var` state, `set`/`toggle`/`add` actions, the `var` op); a file that cannot be read as variables is renamed `vars.json.bad` and the daemon starts with none | `$XDG_STATE_HOME/gato/vars.json` (default `~/.local/state/gato/`) | gato-deck, within about a second of a change (at most one write a second) |
 Dirs 0700, files 0600, writes atomic (tmp + rename), debounced 400 ms.
 
 **One-time imports on first run** (read-only on the old files, never modify them): keylights
@@ -287,7 +287,7 @@ page of a connected deck, not only the shown one (no action fires off-page; a so
 At most 8 background sources per daemon, counted as distinct sources (a source shared by several controls counts once;
 `var` and `gato` are not sources); the first 8 in control order (deck serial, page, control kind, index) keep running, the
 rest run only while shown, with one log line each time that list changes. Background sources stop on deck disconnect and
-reload exactly like shown ones (a stream 5 s later).
+reload exactly like shown ones (a stream 5 s later). `background` on an inline `deck.json` source is a validation error.
 
 Rules a block author must know:
 - `program` without `shell` runs `run` as a program with `args` as argv and no shell. `run` is a bare name looked up on
@@ -356,11 +356,14 @@ share one (`counter` with different `name` inputs keeps separate counts). A valu
 most 256 bytes (UTF-8); at most 256 variables and 64 KiB in all, measured as the compact JSON object `vars.json` holds. A
 change past a cap (a new name at 256, or one that would pass 64 KiB), a wrong type (`toggle` on a non-bool, `add` on a
 non-number, a sum that is not finite) or a bad rendered name stores nothing: a key's change is reported as
-`{"ev":"error","code":"var","serial":S,"message":…}` (logged once until the message changes), a socket change as
+`{"ev":"error","code":"var","message":…}` (no `serial`: the deck is fine; sent and logged once until the message changes
+or a key's change succeeds), a socket change as
 `bad-request`. A change redraws every shown control whose `var` source has that name, at once (no polling). In a `sequence`
 a variable step applies when the sequence reaches it, after earlier waits. There is no automatic clean-up: manage them with
 `gato ctl var list|get|set|unset` or the `var` op. Persisted to `$XDG_STATE_HOME/gato/vars.json` (folder 0700, file 0600,
-temp file + rename, at most one write a second and once at stop), read at start through the capped regular-file reader
+temp file + rename, at most one write a second: the first change after a quiet second is written at once, later ones
+within a second, and a normal daemon stop writes what is left; a change in the last second before the process is killed,
+as `systemctl stop` does, can be lost), read at start through the capped regular-file reader
 (80 KiB, `O_NONBLOCK`, a regular file); a file that is not an object of valid names and values within the caps is renamed
 to `vars.json.bad` (replacing an older one, logged) and the daemon starts with none.
 

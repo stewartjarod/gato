@@ -82,9 +82,12 @@ When a deck cannot be used, the daemon sends one `error` event per change, with 
 | `nohid` | the USB device has no HID driver bound. Replug the deck, or stop the process that claimed it. |
 | `open` | the device could not be opened; the message says why. |
 | `config` | `deck.json` is invalid. The last good config stays active. |
-| `var` | a key's `set`/`toggle`/`add` was refused (bad name, wrong type, or past the variable caps); nothing was stored. |
 
 Clients that connect later get the current device errors and config error again.
+
+A key's `set`, `toggle` or `add` that the daemon refuses (bad name, wrong type, past the variable caps; nothing is stored)
+sends `{"ev":"error","code":"var","message":…}` without a `serial` (the deck itself is fine), once until the message changes
+or a change succeeds.
 
 ## Lock detection
 

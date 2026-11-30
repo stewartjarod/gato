@@ -302,9 +302,9 @@ the daemon and keyed by name, so two keys reading `count.a` show the same number
   sequence reaches it, after the waits before it.
 - **Caps:** at most 256 variables and 64 KiB in all (the size of `vars.json`). A change past a cap, `toggle` on a
   non-bool, `add` on a non-number or a name that does not render to `[a-z0-9_.-]{1,64}` changes nothing; the deck's
-  clients get an `error` event (code `var`) and the daemon log says why once.
-- They survive restarts in `~/.local/state/gato/vars.json` (`$XDG_STATE_HOME`; folder 0700, file 0600, written at most
-  once a second). There is no automatic clean-up: `gato ctl var list`, `get <name>`, `set <name> <json>` and
+  clients get an `error` event (code `var`) and the daemon log says why, once until the message changes.
+- They survive restarts in `~/.local/state/gato/vars.json` (`$XDG_STATE_HOME`; folder 0700, file 0600, written within about a
+  second of a change, at most once a second). There is no automatic clean-up: `gato ctl var list`, `get <name>`, `set <name> <json>` and
   `unset <name>` (or the socket `var` op) manage them.
 
 ## Background sources
@@ -321,6 +321,7 @@ Actions never fire off-page. At most 8 background sources run per daemon: a sour
 `var` and `gato` state are not sources. The first 8 in deck order (serial, page, kind, index) keep running; the rest run
 only while shown, and the daemon logs one line saying which. Unplugging the deck or a reload that removes the block stops
 background sources exactly like shown ones (a stream 5 s later). Blocks without `background` cost nothing extra.
+`background` is a block setting: a hand-written `source` in `deck.json` that names it is an error.
 
 ## Actions beyond `command`
 

@@ -999,11 +999,11 @@ impl Daemon {
     }
 
     /// Apply a variable change a deck action made. A refusal (bad name, wrong type, over a
-    /// cap) stores nothing and is reported as an `error` event for the deck; it is logged once
-    /// until the message changes, so a storm of presses does not flood the log.
+    /// cap) stores nothing (see [`Self::key_var_refused`]).
     fn key_var(&mut self, serial: &str, op: &VarOp) {
         match self.vars.apply(op) {
             Ok(changed) => {
+                self.var_error = None;
                 if changed {
                     self.var_changed(op.name());
                 }
@@ -1766,13 +1766,17 @@ impl Daemon {
         }
     }
 
-    /// Report a refused variable action (an `error` event for the deck, code `var`).
+    /// Report a refused variable action: a log line and an `error` event with code `var` (no
+    /// `serial`: the deck itself is fine, and the shell keeps a deck's serial errors as its
+    /// status). Once per message until a key's change succeeds, so a storm of presses neither
+    /// floods the log nor the clients.
     fn key_var_refused(&mut self, serial: &str, msg: String) {
-        if self.var_error.as_deref() != Some(msg.as_str()) {
-            log::warn!("deck {serial}: {msg}");
-            self.var_error = Some(msg.clone());
+        if self.var_error.as_deref() == Some(msg.as_str()) {
+            return;
         }
-        self.broadcast(protocol::ev_error_for(serial, "var", &msg));
+        log::warn!("deck {serial}: {msg}");
+        self.broadcast(protocol::ev_error("var", &msg));
+        self.var_error = Some(msg);
     }
 
     /// Flatten an action into worker steps on this thread: templates rendered, toggles decided

@@ -411,7 +411,7 @@ pub fn set_key(map: &mut Map<String, Value>, key: &str, value: Value) {
     }
 }
 
-const V2_ACTIONS: &[&str] = &["toggle", "sequence", "wait", "back", "block"];
+const V2_ACTIONS: &[&str] = &["toggle", "sequence", "wait", "back", "block", "set", "add"];
 
 fn action_needs_v2(a: &Value) -> bool {
     if !a.is_object() {
@@ -738,6 +738,13 @@ mod tests {
         assert!(!needs_v2(&page(
             json!({"keys": {"0": {"action": {"type": "command", "run": "x"}}}})
         )));
+        for a in [
+            json!({"type": "set", "var": "a", "value": 1}),
+            json!({"type": "add", "var": "a", "by": 1}),
+            json!({"type": "toggle", "var": "a"}),
+        ] {
+            assert!(needs_v2(&page(json!({"keys": {"0": {"action": a}}}))));
+        }
     }
 
     #[test]

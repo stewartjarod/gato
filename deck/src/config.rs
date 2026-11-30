@@ -267,6 +267,9 @@ pub struct LiveSource {
     /// Refused by validation: only a block's `program` state may run per control.
     #[serde(default, rename = "per_control")]
     pub per_control: Option<Value>,
+    /// Refused by validation: only a block's `state` may run in the background.
+    #[serde(default)]
+    pub background: Option<Value>,
 }
 
 fn default_every() -> u64 {
@@ -328,6 +331,12 @@ fn validate(file: &DeckFile) -> Result<(), String> {
                     if src.per_control.is_some() {
                         return Err(format!(
                             "{}: live source: 'per_control' only works in a block's program state",
+                            here("key", idx)
+                        ));
+                    }
+                    if src.background.is_some() {
+                        return Err(format!(
+                            "{}: live source: 'background' only works in a block's state",
                             here("key", idx)
                         ));
                     }
@@ -946,6 +955,20 @@ mod tests {
             let err = parse(&doc).unwrap_err();
             assert!(
                 err.ends_with("live source: 'per_control' only works in a block's program state"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn background_is_refused_on_inline_sources() {
+        for v in [1, 2] {
+            let doc = format!(
+                r#"{{"version":{v},"decks":{{"S":{{"pages":[{{"keys":{{"0":{{"source":{{"run":"date","background":true}}}}}}}}]}}}}}}"#
+            );
+            let err = parse(&doc).unwrap_err();
+            assert!(
+                err.ends_with("live source: 'background' only works in a block's state"),
                 "{err}"
             );
         }

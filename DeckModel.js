@@ -686,6 +686,7 @@ function sourceError(src, v2) {
   if (src === null || src === undefined) return null
   if (!isObject(src)) return "live source must be an object"
   if (src.per_control !== undefined) return "live source: 'per_control' only works in a block's program state"
+  if (src.background !== undefined) return "live source: 'background' only works in a block's state"
   if (typeof src.run !== "string" || !src.run.trim()) return "live source has an empty 'run'"
   if (v2 === true) {
     var inner = shellLineError(src.run)

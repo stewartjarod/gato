@@ -231,34 +231,54 @@ fn a_set_storm_from_the_socket_and_keys_stays_within_the_caps() {
     let mut c = Client::connect(&socket);
     c.expect("deck", deck_connected);
 
-    // 1000 distinct names: the first 256 are stored, the rest refused.
-    let started = Instant::now();
+    // 1000 distinct names with 200-byte values: the first 256 are stored (about 53 KiB, under
+    // 64 KiB), the other 744 refused one by one.
     for i in 0..1000 {
         c.send(
             &json!({"op": "var", "action": "set", "name": format!("v{i}"), "value": "x".repeat(200)})
                 .to_string(),
         );
     }
+    for _ in 0..744 {
+        let e = c.expect("a refusal", is_error);
+        assert_eq!(e["code"], "bad-request");
+        assert_eq!(e["message"], "var: at most 256 variables");
+    }
     c.send(&json!({"op": "var", "action": "list"}).to_string());
     let list = c.expect("list", is_event("vars"));
     let vars = list["vars"].as_object().unwrap();
-    // 256 names, or fewer if 64 KiB came first.
-    assert!(vars.len() <= 256, "{}", vars.len());
-    assert!(list.to_string().len() < 70 * 1024);
-    assert!(started.elapsed() < Duration::from_secs(8));
+    assert_eq!(vars.len(), 256);
+    assert!(vars.contains_key("v0") && vars.contains_key("v255") && !vars.contains_key("v256"));
+    assert!(list.to_string().len() < 64 * 1024);
+    // A 64 KiB storm: growing values past the byte cap is refused too.
+    for i in 0..256 {
+        c.send(
+            &json!({"op": "var", "action": "set", "name": format!("v{i}"), "value": "y".repeat(256)})
+                .to_string(),
+        );
+    }
+    c.send(&json!({"op": "var", "action": "list"}).to_string());
+    let e = c.expect("a byte-cap refusal", is_error);
+    assert_eq!(e["message"], "var: over 64 KiB in all");
+    let list = c.expect("list", is_event("vars"));
+    let held = list["vars"].clone();
+    assert!(
+        held.to_string().len() <= 64 * 1024,
+        "{}",
+        held.to_string().len()
+    );
 
-    // A key that would add a new variable past the cap is refused with an error for the deck.
+    // Keys that would add a new variable past the cap: refused, one `error` event (code `var`,
+    // no serial, so the deck's own status is untouched) however many presses.
     for _ in 0..3 {
         c.send(&json!({"op": "press", "serial": SERIAL, "control": "key", "index": 0}).to_string());
     }
     let e = c.expect("a refused key change", |v| {
         v["ev"] == "error" && v["code"] == "var"
     });
-    assert_eq!(e["serial"], SERIAL);
-    assert!(
-        e["message"] == "var: at most 256 variables" || e["message"] == "var: over 64 KiB in all",
-        "{e}"
-    );
+    assert_eq!(e["message"], "var: at most 256 variables");
+    assert!(e.get("serial").is_none(), "{e}");
+    assert!(c.none_matching(Duration::from_millis(1500), |v| v["code"] == "var"));
     assert_eq!(get(&socket, "count.new")["exists"], false);
     handle.stop();
 
@@ -266,7 +286,7 @@ fn a_set_storm_from_the_socket_and_keys_stays_within_the_caps() {
     let text = std::fs::read_to_string(vars_file(&dir)).unwrap();
     assert!(text.len() <= 64 * 1024, "{}", text.len());
     let saved: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(saved.as_object().unwrap().len(), vars.len());
+    assert_eq!(saved, held);
 }
 
 /// Lines `tick.sh` has written so far.
