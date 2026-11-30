@@ -986,6 +986,12 @@ test("when expressions: same parse verdicts as the daemon (tests/fixtures/deck-v
   for (const c of cases) assert.equal(D.exprError(c.expr), c.expect, c.expr)
 })
 
+test("per_control is refused on inline sources, like the daemon", () => {
+  assert.equal(D.sourceError({ run: "date", per_control: true }, true), "live source: 'per_control' only works in a block's program state")
+  assert.equal(D.sourceError({ run: "date", per_control: false }, false), "live source: 'per_control' only works in a block's program state")
+  assert.equal(D.sourceError({ run: "date" }, true), null)
+})
+
 test("icons: same verdicts as the daemon (tests/fixtures/deck-v2/icon-cases.json)", () => {
   const cases = readJson(path.join(V2, "icon-cases.json")).cases
   for (const c of cases) assert.equal(D.iconError(c.icon, c.v2, c.inBlock), c.expect, c.icon)

@@ -374,20 +374,53 @@ impl FailCache {
 
 /// Most key-icon downloads running at once.
 pub const MAX_ICON_FETCHES: usize = 4;
+/// A control starts at most one new download per this window; a faster-changing `url:` keeps
+/// showing its fallback (or last cached icon) until the window passes.
+pub const ICON_WINDOW: Duration = Duration::from_secs(10);
+/// Most controls remembered for [`ICON_WINDOW`] (older entries are dropped first).
+const MAX_ICON_CONTROLS: usize = 256;
 
 /// Downloads a URL into the cache (blocking); `None` on refusal or failure.
 pub type FetchFn = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
 
+#[derive(Default)]
+struct IconState {
+    in_flight: HashSet<String>,
+    failed: FailCache,
+    /// When each control last started a download.
+    started: HashMap<String, Instant>,
+}
+
+/// Takes a URL out of the in-flight set when dropped, so a download that panics frees its slot.
+struct InFlight {
+    state: Arc<Mutex<IconState>>,
+    url: String,
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        if let Ok(mut g) = self.state.lock() {
+            g.in_flight.remove(&self.url);
+        }
+    }
+}
+
+/// The host of a URL for log lines (never the path or query, which may carry state).
+fn host_of(url: &str) -> String {
+    parse_url(url).map_or_else(|_| "?".into(), |c| c.host)
+}
+
 /// Key icons from `url:<https url>`: the art cache and the art policy ([`art_url`], 2 MiB,
 /// at most 1024 px, PNG/JPEG), fetched off the daemon thread. [`UrlIcons::icon`] answers from
 /// the cache at once; an uncached URL starts a download (at most [`MAX_ICON_FETCHES`] at once,
-/// one per URL, a failed one not again for [`RETRY_AFTER`]) and `done` is called when it ends,
-/// so the daemon can redraw.
+/// one per URL, one new one per control per [`ICON_WINDOW`], a failed one not again for
+/// [`RETRY_AFTER`]) and `done` is called when it ends, so the daemon can redraw. The block's
+/// `hosts` rule is applied by the caller ([`crate::render::control_visual_with`]).
 pub struct UrlIcons {
     dir: PathBuf,
     fetch: FetchFn,
     done: Arc<dyn Fn() + Send + Sync>,
-    state: Arc<Mutex<(HashSet<String>, FailCache)>>,
+    state: Arc<Mutex<IconState>>,
 }
 
 impl UrlIcons {
@@ -411,9 +444,13 @@ impl UrlIcons {
     }
 
     /// The cached file for `url`, or `None` (and a background download when allowed).
-    pub fn icon(&self, url: &str) -> Option<PathBuf> {
-        if let Err(e) = art_url(url) {
-            log::debug!("icon: {e}");
+    /// `control` names the control asking (its `GATO_CONTROL`), for the per-control window.
+    pub fn icon(&self, control: &str, url: &str) -> Option<PathBuf> {
+        if art_url(url).is_err() {
+            log::debug!(
+                "icon from {}: refused (https from a public host only)",
+                host_of(url)
+            );
             return None;
         }
         if let Some(p) = cached(url, &self.dir) {
@@ -421,27 +458,52 @@ impl UrlIcons {
         }
         let mut g = self.state.lock().unwrap();
         let now = Instant::now();
-        if g.0.contains(url) || g.0.len() >= MAX_ICON_FETCHES || !g.1.should_try(url, now) {
+        let recent = g
+            .started
+            .get(control)
+            .is_some_and(|t| now.saturating_duration_since(*t) < ICON_WINDOW);
+        if recent
+            || g.in_flight.contains(url)
+            || g.in_flight.len() >= MAX_ICON_FETCHES
+            || !g.failed.should_try(url, now)
+        {
             return None;
         }
-        g.0.insert(url.to_string());
+        if g.started.len() >= MAX_ICON_CONTROLS {
+            g.started
+                .retain(|_, t| now.saturating_duration_since(*t) < ICON_WINDOW);
+            while g.started.len() >= MAX_ICON_CONTROLS {
+                let oldest = g
+                    .started
+                    .iter()
+                    .min_by_key(|(_, t)| **t)
+                    .map(|(k, _)| k.clone());
+                match oldest {
+                    Some(k) => g.started.remove(&k),
+                    None => break,
+                };
+            }
+        }
+        g.started.insert(control.to_string(), now);
+        g.in_flight.insert(url.to_string());
         drop(g);
-        let (url, fetch, done, state) = (
-            url.to_string(),
-            self.fetch.clone(),
-            self.done.clone(),
-            self.state.clone(),
-        );
+        let guard = InFlight {
+            state: self.state.clone(),
+            url: url.to_string(),
+        };
+        let (fetch, done) = (self.fetch.clone(), self.done.clone());
         std::thread::spawn(move || {
-            let got = fetch(&url);
-            {
-                let mut g = state.lock().unwrap();
-                g.0.remove(&url);
-                if got.is_none() {
-                    log::warn!("icon {url}: not downloaded (tried again in 5 min)");
-                    g.1.failed(&url, Instant::now());
+            let got = fetch(&guard.url);
+            if got.is_none() {
+                log::warn!(
+                    "icon from {}: not downloaded (tried again in 5 min)",
+                    host_of(&guard.url)
+                );
+                if let Ok(mut g) = guard.state.lock() {
+                    g.failed.failed(&guard.url, Instant::now());
                 }
             }
+            drop(guard);
             done();
         });
         None
@@ -449,7 +511,7 @@ impl UrlIcons {
 
     /// Downloads running now.
     pub fn in_flight(&self) -> usize {
-        self.state.lock().unwrap().0.len()
+        self.state.lock().map_or(0, |g| g.in_flight.len())
     }
 }
 
@@ -530,8 +592,8 @@ mod tests {
         let (icons, calls, done) = counting(&d, Some(got.clone()));
         let url = "https://img.example.org/a.png";
         // Not cached: nothing yet, one fetch however often it is asked for.
-        assert_eq!(icons.icon(url), None);
-        assert_eq!(icons.icon(url), None);
+        assert_eq!(icons.icon("k1", url), None);
+        assert_eq!(icons.icon("k1", url), None);
         done.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         // Refused by the art policy: never fetched.
@@ -543,7 +605,7 @@ mod tests {
             "https://printer.local/a.png",
             "file:///etc/passwd",
         ] {
-            assert_eq!(icons.icon(bad), None, "{bad}");
+            assert_eq!(icons.icon("k1", bad), None, "{bad}");
         }
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -556,7 +618,7 @@ mod tests {
         let (icons, calls, _done) = counting(&d, None);
         let url = "https://img.example.org/c.png";
         std::fs::write(cache_path(&d, url), png(0)).unwrap();
-        assert_eq!(icons.icon(url), Some(cache_path(&d, url)));
+        assert_eq!(icons.icon("k1", url), Some(cache_path(&d, url)));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -565,19 +627,62 @@ mod tests {
     fn failed_url_icons_wait_before_another_try_and_fetches_are_capped() {
         let d = tmp("url-icons-fail");
         let (icons, calls, done) = counting(&d, None);
-        assert_eq!(icons.icon("https://img.example.org/f.png"), None);
+        assert_eq!(icons.icon("k1", "https://img.example.org/f.png"), None);
         done.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(icons.icon("https://img.example.org/f.png"), None);
+        assert_eq!(icons.icon("k1", "https://img.example.org/f.png"), None);
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(calls.load(Ordering::SeqCst), 1, "not retried at once");
         // At most MAX_ICON_FETCHES at a time; the rest are asked for again on a later draw.
         for i in 0..20 {
-            icons.icon(&format!("https://img.example.org/{i}.png"));
+            icons.icon(
+                &format!("k{i}"),
+                &format!("https://img.example.org/{i}.png"),
+            );
         }
         assert!(icons.in_flight() <= MAX_ICON_FETCHES);
         for _ in 0..MAX_ICON_FETCHES {
             done.recv_timeout(Duration::from_secs(5)).unwrap();
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn each_control_starts_at_most_one_new_download_per_window() {
+        let d = tmp("url-icons-per-control");
+        let (icons, calls, done) = counting(&d, None);
+        assert_eq!(icons.icon("k1", "https://img.example.org/1.png"), None);
+        // A second new URL from the same control within the window waits (the fallback shows).
+        assert_eq!(icons.icon("k1", "https://img.example.org/2.png"), None);
+        // Another control is not held back.
+        assert_eq!(icons.icon("k2", "https://img.example.org/3.png"), None);
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        // A cached URL is always served, whatever the window.
+        let cached_url = "https://img.example.org/cached.png";
+        std::fs::write(cache_path(&d, cached_url), png(0)).unwrap();
+        assert_eq!(
+            icons.icon("k1", cached_url),
+            Some(cache_path(&d, cached_url))
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_panicking_download_frees_its_slot() {
+        let d = tmp("url-icons-panic");
+        let icons = UrlIcons::with_fetch(
+            d.clone(),
+            Arc::new(|_url: &str| -> Option<PathBuf> { panic!("fetch blew up") }),
+            Arc::new(|| {}),
+        );
+        assert_eq!(icons.icon("k1", "https://img.example.org/p.png"), None);
+        let until = Instant::now() + Duration::from_secs(5);
+        while icons.in_flight() > 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(icons.in_flight(), 0);
         let _ = std::fs::remove_dir_all(&d);
     }
 

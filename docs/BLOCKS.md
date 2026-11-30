@@ -39,7 +39,7 @@ Unknown keys are errors. Every field:
 | `state` | no | one state source, `{ "use": "<behavior>", ...params }` (below) |
 | `render` | no | slots `icon`, `title`, `value`, `caption`, `band`, `bandColor`, `color`, `progress` |
 | `on` | no | `{ input: action }`; inputs `press`, `release`, `hold`, `double` (keys), `cw`, `ccw`, `press`, `release` (dials), `press`, `release` (pedals) |
-| `hosts` | no | hostnames an `http` source may reach |
+| `hosts` | no | hostnames an `http` source or a `url:` icon may reach |
 | `act` | no | script (a literal path inside the folder) a `block` action runs |
 | `tags` | no | list of text labels for finding the block (`["github", "ci"]`) |
 | `requires` | no | programs the block needs on PATH, bare names matching `[A-Za-z0-9._+-]+` (`["gh"]`); no slashes |
@@ -66,11 +66,14 @@ A slot is a fixed value, a template, or a `when` list:
 - `caption` is one or two lines (`\n` between them). `progress` is 0-100. `icon` is `glyph:X` (a Nerd Font character),
   `asset:FILE` (a file in the block folder: relative, no `..`), `url:https://…` (an image downloaded through the cover-art
   cache, templated, so `url:https://img.example.org/{state.id}.png|glyph:X` works) or `file:PATH`; `a|b` tries candidates in
-  order. A `url:` icon follows the cover-art rules: `https` from a public host only (no loopback, private, link-local or
-  `.local` addresses), at most 2 MiB, PNG or JPEG, at most 1024 × 1024 px, 5 s, no redirects. It is fetched in the
-  background; until it is in the cache (or when it fails, retried after 5 minutes) the next candidate shows. In `deck.json`,
+  order. A block's `url:` icon host must be listed in the block's `hosts`, checked on the URL after templating, so state can
+  never send it elsewhere. It also follows the cover-art rules: `https` from a public host only (no loopback, private,
+  link-local or `.local` addresses), at most 2 MiB, PNG or JPEG, at most 1024 × 1024 px, 5 s, no redirects. It is fetched
+  in the background; until it is in the cache (or when it fails, retried after 5 minutes) the next candidate shows. A
+  control starts at most one new download every 10 s (a faster-changing URL keeps its fallback until then). In `deck.json`,
   `url:` works only on a key that uses a block and is a fixed `https://` address (deck.json icons are not templated;
-  placeholders work in a block's `render.icon`). A block's
+  placeholders work in a block's `render.icon`); since you typed it, it may name any public host, not only the block's
+  `hosts`. A block's
   `file:` path must be in the cover-art cache or inside the file scope (`$HOME`/`$XDG_RUNTIME_DIR`, not private folders or
   other blocks). Icon files must be regular files; pictures larger than 2048 x 2048 are not drawn.
 - Actions: `command`, `page`, `hotkey`, `gato`, `toggle`, `sequence` (with `wait` steps), `back`, `block`.
@@ -288,7 +291,8 @@ state (every field missing), so `state.x` is false but `not state.x` is true.
 
 ### `GATO_CONTROL`: which control a script runs for
 
-`GATO_CONTROL` is `<serial>:<page-index>:<kind>:<index>`, for example `AL12K1A00042:0:key:3`: the deck serial, the page
+`GATO_CONTROL` is `<serial>:<page-index>:<kind>:<index>`, for example `AL12K1A00042:0:key:3`: the deck serial (only
+`A-Z a-z 0-9 . _ -`, anything else becomes `_`, so it is safe in a file name), the page
 (from 0, in `deck.json` order), `key`, `dial`, `strip` or `pedal`, and the control index (from 0). Use it to keep per-key
 files (a timer's end time in `$XDG_RUNTIME_DIR/gato-timer-$GATO_CONTROL`). It is stable while the deck layout is unchanged:
 moving a block to another key, reordering pages or another deck renames it, so prefer an explicit `id` input when the value
@@ -299,7 +303,8 @@ must survive layout edits.
   a source has no single control and gets no `GATO_CONTROL`. A block that needs one source per control sets
   `"per_control": true` on its `program` state: each control then runs its own copy of the source with its `GATO_CONTROL`,
   while blocks without the flag keep sharing. Use it only when the source really differs per key (a timer); a monitor that
-  reads the same thing for every key should stay shared.
+  reads the same thing for every key should stay shared. `per_control` is a block setting: a hand-written `source` in
+  `deck.json` that names it is an error.
 
 Auto page switching is on the page, not the block: `"pages": [ { "name": "Browser", "apps": ["firefox"], "keys": {...} } ]`.
 

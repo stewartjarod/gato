@@ -473,9 +473,10 @@ function exprError(s) {
       pos++
       if (toks[pos] && toks[pos].t === "op") {
         pos++
-        // The right side may be another field (`state.a == input.b`).
+        // The right side may be another field (`state.a == input.b`), only `state.*` / `input.*`: a bare word there
+        // is an unquoted string (a typo), refused as before.
         var r = toks[pos]
-        if (r && r.t === "id" && ["true", "false", "null", "and", "or", "not"].indexOf(r.w) < 0) { pos++; return null }
+        if (r && r.t === "id" && (r.w.indexOf("state.") === 0 || r.w.indexOf("input.") === 0)) { pos++; return null }
         return literal()
       }
       return null
@@ -641,6 +642,7 @@ function iconError(s, v2, inBlock) {
 function sourceError(src, v2) {
   if (src === null || src === undefined) return null
   if (!isObject(src)) return "live source must be an object"
+  if (src.per_control !== undefined) return "live source: 'per_control' only works in a block's program state"
   if (typeof src.run !== "string" || !src.run.trim()) return "live source has an empty 'run'"
   if (v2 === true) {
     var inner = shellLineError(src.run)

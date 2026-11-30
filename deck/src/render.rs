@@ -582,7 +582,19 @@ pub fn control_visual_with(
     if let Some(LiveOutcome::Failed(_)) = live {
         return alarm_visual(report.title, pal, flash);
     }
-    let icon = |spec: &str| block_icon(spec, rc.dir.as_deref(), rc.deck_icon, url_icon);
+    // A block's `url:` icon may reach only the block's `hosts`, checked on the rendered URL
+    // (state may fill in any part of it); the icon the user typed in deck.json may name any
+    // host the art policy allows.
+    let scoped = |url: &str| {
+        if !rc.deck_icon {
+            if crate::scope::check_url(url, &rc.hosts).is_err() {
+                log::debug!("icon: a url: icon outside the block's hosts is not fetched");
+                return None;
+            }
+        }
+        url_icon(url)
+    };
+    let icon = |spec: &str| block_icon(spec, rc.dir.as_deref(), rc.deck_icon, &scoped);
     key_visual_with(
         None,
         states,
@@ -1923,6 +1935,10 @@ mod tests {
             )
             .icon
         };
+        // A block icon's host must be in the block's hosts, checked after templating.
+        assert_eq!(draw(&rc), Some(IconSrc::Glyph('X')));
+        assert!(asked.borrow().is_empty(), "no hosts: never fetched");
+        rc.hosts = vec!["img.example.org".into()];
         // Not fetched yet: the fallback glyph, and the templated URL was asked for.
         assert_eq!(draw(&rc), Some(IconSrc::Glyph('X')));
         assert_eq!(
@@ -1931,18 +1947,41 @@ mod tests {
         );
         have.set(true);
         assert!(matches!(draw(&rc), Some(IconSrc::File { path, .. }) if path == cached));
-        // The same for a url: icon the user typed in deck.json for a block key (a fixed string).
+        // State cannot move the request to another host.
+        rc.render.insert(
+            "icon".into(),
+            crate::template::parse_slot(&serde_json::json!("{state.u}|glyph:X")).unwrap(),
+        );
+        let n = asked.borrow().len();
+        let state = serde_json::json!({"u": "url:https://evil.example.com/leak?x=1"});
+        let v = control_visual_with(
+            &Ok(rc.clone()),
+            None,
+            Some(&state),
+            &BTreeMap::new(),
+            &Palette::default(),
+            false,
+            &resolver,
+        );
+        assert_eq!(v.icon, Some(IconSrc::Glyph('X')));
+        assert_eq!(
+            asked.borrow().len(),
+            n,
+            "a host outside hosts is never fetched"
+        );
+        // An icon the user typed in deck.json for a block key (a fixed string) may name any
+        // public host: the user chose it.
         rc.deck_icon = true;
         rc.render.insert(
             "icon".into(),
             crate::template::Slot::Fixed(serde_json::json!(
-                "url:https://img.example.org/typed.png|glyph:X"
+                "url:https://other.example.net/typed.png|glyph:X"
             )),
         );
         assert!(matches!(draw(&rc), Some(IconSrc::File { .. })));
         assert_eq!(
             asked.borrow().last().unwrap(),
-            "https://img.example.org/typed.png"
+            "https://other.example.net/typed.png"
         );
         // The plain renderer never fetches: an uncached URL falls through.
         assert_eq!(

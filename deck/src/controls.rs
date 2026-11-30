@@ -19,9 +19,20 @@ use std::collections::{BTreeMap, HashMap};
 pub type ControlId = (String, usize, &'static str, u8);
 
 /// `GATO_CONTROL` for a control: `<serial>:<page-index>:<kind>:<index>` (page and index from 0).
-/// Stable while the deck layout is unchanged; reordering pages renumbers it.
+/// The serial keeps only `[A-Za-z0-9._-]` (anything else becomes `_`), so the value is safe in a
+/// file name. Stable while the deck layout is unchanged; reordering pages renumbers it.
 pub fn control_env(id: &ControlId) -> String {
-    format!("{}:{}:{}:{}", id.0, id.1, id.2, id.3)
+    let serial: String =
+        id.0.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+    format!("{serial}:{}:{}:{}", id.1, id.2, id.3)
 }
 
 /// A failed control: the block it uses (if any) and why.
@@ -265,6 +276,10 @@ mod tests {
         assert_eq!(
             control_env(&("S9".to_string(), 0, "dial", 3)),
             "S9:0:dial:3"
+        );
+        assert_eq!(
+            control_env(&("A b:c/$(x)\n.é-1_".to_string(), 2, "key", 0)),
+            "A_b_c___x__._-1_:2:key:0"
         );
     }
 

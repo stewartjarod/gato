@@ -228,7 +228,8 @@ pub fn validate_params(behavior: &str, params: &Map<String, Value>) -> Result<()
             string_param(behavior, params, "date", false)?;
             string_param(behavior, params, "tz", false)?;
             // A fixed name is checked now; a templated one when the source starts.
-            match params.get("tz").and_then(Value::as_str) {
+            // Trimmed like the running source trims it; empty means local time.
+            match params.get("tz").and_then(Value::as_str).map(str::trim) {
                 Some(name) if !name.contains('{') && !name.is_empty() => {
                     tz::check_name(name).map_err(|e| format!("clock 'tz': {e}"))
                 }
@@ -717,6 +718,10 @@ mod tests {
         assert!(ok("clock", json!({"tz": "{input.tz}"})).is_ok());
         assert!(ok("clock", json!({"tz": "../etc/passwd"})).is_err());
         assert!(ok("clock", json!({"tz": 1})).is_err());
+        // Trimmed the same way the source trims it when it starts.
+        assert!(ok("clock", json!({"tz": " Europe/Paris "})).is_ok());
+        assert!(ok("clock", json!({"tz": "  "})).is_ok());
+        assert!(ok("clock", json!({"tz": " ../x "})).is_err());
         assert!(ok("program", json!({"run": "./a", "per_control": true})).is_ok());
         assert!(ok("program", json!({"run": "./a", "per_control": "yes"}))
             .unwrap_err()

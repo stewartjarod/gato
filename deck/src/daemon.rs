@@ -1100,7 +1100,7 @@ impl Daemon {
                             &self.states,
                             &self.palette,
                             false,
-                            &|url| self.url_icons.icon(url),
+                            &|url| self.url_icons.icon(&controls::control_env(&id), url),
                         )
                     }
                 }

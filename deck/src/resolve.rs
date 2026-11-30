@@ -274,6 +274,7 @@ mod tests {
             color: Some("#ff0000".into()),
             action: Some(cmd("true")),
             source: Some(crate::config::LiveSource {
+                per_control: None,
                 run: "echo {}".into(),
                 every: 30,
             }),

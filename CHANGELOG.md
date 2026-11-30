@@ -10,7 +10,7 @@ All notable changes to this plugin are listed here. The format follows
 - **deck:** `when` expressions may compare two fields (`state.workspace == input.n`); numbers and numeric strings compare as numbers, everything else as text. Field-to-literal comparisons are unchanged
 - **deck:** `GATO_CONTROL` (`<serial>:<page-index>:<kind>:<index>`) for block act scripts, and for `program` sources that set `per_control: true` (one source per control; other sources keep sharing)
 - **deck:** `clock` takes a `tz` param, an IANA zone name read from `/usr/share/zoneinfo`; a bad zone shows the `!` face
-- **deck:** key icons from `url:https://…` (templated, with a `|` fallback), downloaded through the cover-art cache under the cover-art rules (https, public hosts only, 2 MiB, 1024 px, PNG/JPEG); the editor accepts `url:` on block keys
+- **deck:** key icons from `url:https://…` (templated, with a `|` fallback; a block's icon host must be in its `hosts`), downloaded through the cover-art cache under the cover-art rules (https, public hosts only, 2 MiB, 1024 px, PNG/JPEG); the editor accepts `url:` on block keys
 
 ## [0.3.0] - 2026-11-30
 

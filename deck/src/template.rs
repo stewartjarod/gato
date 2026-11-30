@@ -740,11 +740,10 @@ impl Parser {
                 if let Some(Tok::Op(op)) = self.peek().cloned() {
                     self.pos += 1;
                     match self.peek().cloned() {
+                        // Only `state.*` / `input.*` on the right: a bare word there is an
+                        // unquoted string (a typo), refused as before.
                         Some(Tok::Ident(rhs))
-                            if !matches!(
-                                rhs.as_str(),
-                                "true" | "false" | "null" | "and" | "or" | "not"
-                            ) =>
+                            if rhs.starts_with("state.") || rhs.starts_with("input.") =>
                         {
                             self.pos += 1;
                             Ok(Expr::CmpFields { lhs: w, op, rhs })
@@ -1280,6 +1279,24 @@ mod tests {
             let src = c["expr"].as_str().unwrap();
             let got = parse_expr(src).err();
             assert_eq!(got.as_deref(), c["expect"].as_str(), "{src}");
+        }
+    }
+
+    /// Expressions the grammar refused before field-vs-field comparisons still fail to parse
+    /// (an unquoted string on the right is a typo, not a field).
+    #[test]
+    fn previously_invalid_expressions_stay_invalid() {
+        for src in [
+            "state.status == success",
+            "state.a == ",
+            "state.a == (state.b)",
+            "state.a == and",
+            "state.a == muted or state.b",
+            "3 == state.a",
+            "state.a == 'x",
+            "state.a state.b",
+        ] {
+            assert!(parse_expr(src).is_err(), "{src}");
         }
     }
 

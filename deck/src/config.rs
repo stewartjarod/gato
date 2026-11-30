@@ -184,6 +184,9 @@ pub struct LiveSource {
     pub run: String,
     #[serde(default = "default_every")]
     pub every: u64,
+    /// Refused by validation: only a block's `program` state may run per control.
+    #[serde(default, rename = "per_control")]
+    pub per_control: Option<Value>,
 }
 
 fn default_every() -> u64 {
@@ -242,6 +245,12 @@ fn validate(file: &DeckFile) -> Result<(), String> {
                     check_action(a, v2).map_err(|e| format!("{}: {e}", here("key", idx)))?;
                 }
                 if let Some(src) = &key.source {
+                    if src.per_control.is_some() {
+                        return Err(format!(
+                            "{}: live source: 'per_control' only works in a block's program state",
+                            here("key", idx)
+                        ));
+                    }
                     if src.run.trim().is_empty() {
                         return Err(format!(
                             "{}: live source has an empty 'run'",
@@ -818,6 +827,20 @@ mod tests {
             )
             .err();
             assert_eq!(got.as_deref(), c["expect"].as_str(), "{icon}");
+        }
+    }
+
+    #[test]
+    fn per_control_is_refused_on_inline_sources() {
+        for v in [1, 2] {
+            let doc = format!(
+                r#"{{"version":{v},"decks":{{"S":{{"pages":[{{"keys":{{"0":{{"source":{{"run":"date","per_control":true}}}}}}}}]}}}}}}"#
+            );
+            let err = parse(&doc).unwrap_err();
+            assert!(
+                err.ends_with("live source: 'per_control' only works in a block's program state"),
+                "{err}"
+            );
         }
     }
 

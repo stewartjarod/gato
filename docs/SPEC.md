@@ -258,7 +258,7 @@ daemon sends one `block-error` event; every other control carries on.
 | `state` | at most one state source: `{ "use": "<behavior>", …params }` |
 | `render` | slots, below |
 | `on` | `{ "<input>": <action> }`, below |
-| `hosts` | hostnames an `http` source may reach |
+| `hosts` | hostnames an `http` source or a `url:` icon may reach |
 | `act` | the script a `block` action runs: a literal path inside the folder (no `..`, no placeholders) |
 
 `block.json` is read only if it is a regular file of at most 256 KiB. Defaults are applied, inputs are type-checked
@@ -287,7 +287,8 @@ Rules a block author must know:
   `pedal`), stable while the deck layout is unchanged (reordering pages renumbers it). Act scripts always get it. A
   `program` source gets it only with `per_control: true`, which also adds it to the source's identity, so each control
   runs its own source; without the flag identical `(block, inputs)` controls keep sharing one source and no control id is
-  set (a shared source has no single control).
+  set (a shared source has no single control). The serial keeps only `[A-Za-z0-9._-]` (others become `_`).
+  `per_control` on an inline `deck.json` source is a validation error.
 - `poll` prints one JSON object (at most 64 KiB) and has a deadline of min(every, 20) s. `stream` keeps running and
   prints one JSON object per line (at most 16 KiB per line); it has no deadline and restarts when it ends or floods,
   after 1 s doubling to 5 min (reset after a 60 s run). Output over a cap, or that is not a JSON object, is an error
@@ -323,12 +324,13 @@ Rules a block author must know:
 - **Clock zones.** `tz` must be `[A-Za-z0-9_+-]` segments joined by `/` (no empty, `.` or `..` segment, not absolute,
   at most 128 bytes), resolve after symlinks to a regular file inside `/usr/share/zoneinfo`, be at most 256 KiB and be
   TZif. The daemon reads the file itself (transitions plus the POSIX footer); it never sets `TZ`. A bad zone is the `!` face.
-- **URL icons.** `url:<https url>` (templated) is shown only from the art cache and fetched under the cover-art rules
-  above (https, public hosts only, 2 MiB, PNG/JPEG, at most 1024 x 1024, 5 s, no redirects), off the daemon thread: at
-  most 4 downloads at once, one per URL, a failed URL retried after 5 minutes. Until it is cached, the next `|` candidate
+- **URL icons.** `url:<https url>` (templated) is shown only from the art cache. A block's `url:` host must be in its
+  `hosts`, checked on the rendered URL at draw time (state may fill in any part of it). It is fetched under the cover-art
+  rules above (https, public hosts only, 2 MiB, PNG/JPEG, at most 1024 x 1024, 5 s, no redirects), off the daemon thread:
+  at most 4 downloads at once, one per URL, one new URL per control per 10 s, a failed URL retried after 5 minutes; log
+  lines name the host only. Until it is cached, the next `|` candidate
   shows. `deck.json` accepts `url:` (v2) only on a key that uses a block, as a fixed `https://` address (a `deck.json`
-  icon is never templated; placeholders work in a block's `render.icon`). Unlike cover art, the URL is chosen by the
-  block (and may carry its inputs or state), still only to public https hosts.
+  icon is never templated; placeholders work in a block's `render.icon`); that typed icon may name any public host.
 - **Icons.** Every icon file is opened with `O_NONBLOCK` and must be a regular file (`fstat`), so a FIFO is skipped, never
   waited on. Decoding is capped at 2048 x 2048 pixels and 64 MiB of memory; an SVG file at 4 MiB. A `file:` path that a
   block provides (fixed in `render` or templated from state, e.g. `file:{state.art}`) must be in the art cache or pass the
