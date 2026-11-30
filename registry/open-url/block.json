@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "name": "open-url",
+  "description": "Open a web page in the default browser.",
+  "controls": [
+    "key"
+  ],
+  "inputs": {
+    "url": {
+      "type": "string",
+      "required": true,
+      "description": "a link starting with https:// or http://, no spaces"
+    },
+    "label": {
+      "type": "string",
+      "default": "Link",
+      "description": "text under the icon, a short word"
+    },
+    "icon": {
+      "type": "string",
+      "default": "󰌷",
+      "description": "one Nerd Font glyph"
+    }
+  },
+  "render": {
+    "icon": "glyph:{input.icon}",
+    "title": "{input.label}",
+    "color": "muted"
+  },
+  "act": "./open.sh",
+  "on": {
+    "press": {
+      "type": "block"
+    }
+  },
+  "tags": [
+    "url",
+    "web",
+    "browser",
+    "link"
+  ],
+  "requires": [
+    "xdg-open"
+  ]
+}

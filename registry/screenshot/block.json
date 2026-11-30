@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "name": "screenshot",
+  "description": "Take an Omarchy screenshot.",
+  "controls": [
+    "key"
+  ],
+  "inputs": {
+    "mode": {
+      "type": "enum",
+      "values": [
+        "smart",
+        "region",
+        "windows",
+        "fullscreen"
+      ],
+      "default": "smart",
+      "description": "smart lets you drag a region or click a window or screen"
+    },
+    "label": {
+      "type": "string",
+      "default": "Shot",
+      "description": "text under the icon, a short word"
+    }
+  },
+  "render": {
+    "icon": "glyph:󰄀",
+    "title": "{input.label}",
+    "caption": "{input.mode}",
+    "color": "muted"
+  },
+  "on": {
+    "press": {
+      "type": "command",
+      "run": "omarchy-capture-screenshot {input.mode}"
+    }
+  },
+  "tags": [
+    "screenshot",
+    "capture",
+    "screen"
+  ],
+  "requires": [
+    "omarchy-capture-screenshot"
+  ]
+}

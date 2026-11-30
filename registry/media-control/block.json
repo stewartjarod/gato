@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "name": "media-control",
+  "description": "Play/pause, next or previous track on the active player; the icon follows the player.",
+  "controls": [
+    "key",
+    "dial"
+  ],
+  "inputs": {
+    "action": {
+      "type": "enum",
+      "values": [
+        "play-pause",
+        "next",
+        "previous"
+      ],
+      "default": "play-pause",
+      "description": "what a press does; a dial turn is always next or previous"
+    }
+  },
+  "state": {
+    "use": "mpris",
+    "player": "active"
+  },
+  "render": {
+    "icon": {
+      "when": [
+        {
+          "if": "input.action == 'next'",
+          "then": "glyph:󰒭"
+        },
+        {
+          "if": "input.action == 'previous'",
+          "then": "glyph:󰒮"
+        },
+        {
+          "if": "state.status == 'Playing'",
+          "then": "glyph:󰏤"
+        }
+      ],
+      "else": "glyph:󰐊"
+    },
+    "color": {
+      "when": [
+        {
+          "if": "state.status == 'Playing'",
+          "then": "accent"
+        }
+      ],
+      "else": "muted"
+    }
+  },
+  "on": {
+    "press": {
+      "type": "command",
+      "run": "playerctl {input.action}"
+    },
+    "cw": {
+      "type": "command",
+      "run": "playerctl next"
+    },
+    "ccw": {
+      "type": "command",
+      "run": "playerctl previous"
+    }
+  },
+  "tags": [
+    "media",
+    "music",
+    "mpris",
+    "player"
+  ],
+  "requires": [
+    "playerctl"
+  ]
+}

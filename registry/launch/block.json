@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "name": "launch",
+  "description": "Launch an app, or switch to its window when it is already open.",
+  "controls": [
+    "key"
+  ],
+  "inputs": {
+    "command": {
+      "type": "string",
+      "required": true,
+      "description": "program to run, e.g. firefox (letters, digits and . _ / + - only)"
+    },
+    "args": {
+      "type": "string",
+      "default": "",
+      "description": "optional arguments, words of letters, digits and . _ / : = + , @ % -; no quotes, $ or ;"
+    },
+    "class": {
+      "type": "string",
+      "default": "",
+      "description": "window class or title word to focus instead of launching; defaults to the program name"
+    },
+    "label": {
+      "type": "string",
+      "default": "App",
+      "description": "text under the icon, a short word"
+    },
+    "icon": {
+      "type": "string",
+      "default": "󰀻",
+      "description": "one Nerd Font glyph"
+    }
+  },
+  "render": {
+    "icon": "glyph:{input.icon}",
+    "title": "{input.label}",
+    "color": "muted"
+  },
+  "act": "./launch.sh",
+  "on": {
+    "press": {
+      "type": "block"
+    }
+  },
+  "tags": [
+    "launch",
+    "app",
+    "focus",
+    "hyprland"
+  ],
+  "requires": [
+    "omarchy-launch-or-focus",
+    "hyprctl",
+    "jq"
+  ]
+}

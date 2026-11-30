@@ -96,7 +96,19 @@ fn registry_index_is_fresh() {
             .iter()
             .map(|i| i.name.as_str())
             .collect::<Vec<_>>(),
-        ["clock", "github-ci", "mic-toggle", "now-playing", "volume"]
+        [
+            "audio-output",
+            "clock",
+            "github-ci",
+            "launch",
+            "media-control",
+            "mic-toggle",
+            "now-playing",
+            "open-url",
+            "screenshot",
+            "sound",
+            "volume"
+        ]
     );
 }
 
@@ -205,11 +217,11 @@ fn search_finds_registry_items_by_name_description_and_tag() {
     assert_eq!(v["results"][0]["installed"], false);
     // A tag, a description word, no query, and no match.
     let found = |q: &str| names(&json_of(&gato(&tmp, &["search", q, "--json"]).1)["results"]);
-    assert_eq!(found("mpris"), ["now-playing"]);
+    assert_eq!(found("cover"), ["now-playing"]);
     assert_eq!(found("microphone"), ["mic-toggle"]);
     assert_eq!(found("zzz"), Vec::<String>::new());
     let all = json_of(&gato(&tmp, &["search", "--json"]).1);
-    assert_eq!(names(&all["results"]).len(), 5);
+    assert_eq!(names(&all["results"]).len(), 11);
     let (code, text, _) = gato(&tmp, &["search", "github"]);
     assert_eq!(code, 0);
     assert!(

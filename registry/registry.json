@@ -2,6 +2,38 @@
   "schema": 1,
   "items": [
     {
+      "name": "audio-output",
+      "description": "Shows the current speaker or headphones; press switches to the next one.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "audio",
+        "output",
+        "sink",
+        "speakers",
+        "headphones"
+      ],
+      "behaviors": [
+        "program"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [
+        "wpctl"
+      ],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "b44b4866b4b84948c08a7eb5db7113a7fa407893b9b7bdf87d5d812144f56e7f"
+        },
+        {
+          "path": "sink.sh",
+          "sha256": "a6232eb3e892c19466abe84ac3725148e9ff9ad1e1b8c1252ef8705aebb70653"
+        }
+      ]
+    },
+    {
       "name": "clock",
       "description": "The local time, and the date as a caption.",
       "controls": [
@@ -60,6 +92,65 @@
       ]
     },
     {
+      "name": "launch",
+      "description": "Launch an app, or switch to its window when it is already open.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "launch",
+        "app",
+        "focus",
+        "hyprland"
+      ],
+      "behaviors": [],
+      "hosts": [],
+      "paths": [],
+      "requires": [
+        "omarchy-launch-or-focus",
+        "hyprctl",
+        "jq"
+      ],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "ed9ec69250f20d5374615448506476801b6f1565b12c7e70cdd67f5a72b16e26"
+        },
+        {
+          "path": "launch.sh",
+          "sha256": "9fa04748bc4827c3f6e3b82ad4fbf603e8b6fa3bfe74ae3b2a1c86d49179fbb5"
+        }
+      ]
+    },
+    {
+      "name": "media-control",
+      "description": "Play/pause, next or previous track on the active player; the icon follows the player.",
+      "controls": [
+        "key",
+        "dial"
+      ],
+      "tags": [
+        "media",
+        "music",
+        "mpris",
+        "player"
+      ],
+      "behaviors": [
+        "mpris"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [
+        "playerctl"
+      ],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "a84b46ac2f323388eabc24aa69d804b134f16fafa5b841bb0c4932e223f7f165"
+        }
+      ]
+    },
+    {
       "name": "mic-toggle",
       "description": "Microphone mute state; press toggles it.",
       "controls": [
@@ -112,6 +203,88 @@
         {
           "path": "block.json",
           "sha256": "ba576f96dfd5efe01bed340b3e26d81069faaf13627aefc9fa77577658388215"
+        }
+      ]
+    },
+    {
+      "name": "open-url",
+      "description": "Open a web page in the default browser.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "url",
+        "web",
+        "browser",
+        "link"
+      ],
+      "behaviors": [],
+      "hosts": [],
+      "paths": [],
+      "requires": [
+        "xdg-open"
+      ],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "c2180ccf69ee81b0c3a5d0b2cadc7963c443e86150714c2331ae04e6754ca952"
+        },
+        {
+          "path": "open.sh",
+          "sha256": "dcec5fbf2225a9bc15836bbdd3ff7ba228d7f5c9d556881f4c29f1fa69f76c05"
+        }
+      ]
+    },
+    {
+      "name": "screenshot",
+      "description": "Take an Omarchy screenshot.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "screenshot",
+        "capture",
+        "screen"
+      ],
+      "behaviors": [],
+      "hosts": [],
+      "paths": [],
+      "requires": [
+        "omarchy-capture-screenshot"
+      ],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "960d9b537a852f4763cdbb1ba95bc36dadf3926bc72e4956c088f9bb7f682dd5"
+        }
+      ]
+    },
+    {
+      "name": "sound",
+      "description": "Play a sound file; hold stops it.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "sound",
+        "audio",
+        "soundboard",
+        "effects"
+      ],
+      "behaviors": [],
+      "hosts": [],
+      "paths": [],
+      "requires": [
+        "pw-play"
+      ],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "cb467787f64d636cf666233bd07ddaad23f901d3cc1daed737a2ff986406ba5f"
+        },
+        {
+          "path": "play.sh",
+          "sha256": "35d249141f6122b9b41ce4ea198916eff716450ab5c1a869f853882c73d89fd3"
         }
       ]
     },

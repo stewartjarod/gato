@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "name": "sound",
+  "description": "Play a sound file; hold stops it.",
+  "controls": [
+    "key"
+  ],
+  "inputs": {
+    "file": {
+      "type": "string",
+      "required": true,
+      "description": "sound file under $HOME, e.g. ~/Music/airhorn.wav"
+    },
+    "label": {
+      "type": "string",
+      "default": "Sound",
+      "description": "text under the icon, a short word"
+    },
+    "icon": {
+      "type": "string",
+      "default": "󰕾",
+      "description": "one Nerd Font glyph"
+    }
+  },
+  "render": {
+    "icon": "glyph:{input.icon}",
+    "title": "{input.label}",
+    "color": "muted"
+  },
+  "act": "./play.sh",
+  "on": {
+    "press": {
+      "type": "block",
+      "input": "play"
+    },
+    "hold": {
+      "type": "block",
+      "input": "stop"
+    }
+  },
+  "tags": [
+    "sound",
+    "audio",
+    "soundboard",
+    "effects"
+  ],
+  "requires": [
+    "pw-play"
+  ]
+}
