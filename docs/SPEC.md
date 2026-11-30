@@ -349,7 +349,8 @@ Rules a block author must know:
   redirects; 5 s timeout; 256 KiB body cap for a source). The URL must be `https`, or `http` to a LAN host, and its host
   must be in the block's `hosts` (both rules apply; case-insensitive). Anything else is refused.
   - A **LAN host** is `localhost`, a loopback or private IPv4 literal (`127/8`, `10/8`, `172.16/12`, `192.168/16`,
-    link-local `169.254/16`), `[::1]`, or a `<labels>.local` name (`100.64/10` is not). An input-bound `hosts` entry takes
+    link-local `169.254/16` except `169.254.169.254`, so plain http never reaches the cloud metadata address, not even
+    as a literal `hosts` entry or a deck.json url), `[::1]`, or a `<labels>.local` name (`100.64/10` is not). An input-bound `hosts` entry takes
     the control's value (trimmed once at resolve time, so templates render the trimmed value), which must be a bare LAN
     host (no scheme, user name, port, path or IPv6 literal; lower-cased; never `169.254.169.254`); otherwise, or when the input holds a
     secret or is unset, the control is an error. A public host needs a literal entry.

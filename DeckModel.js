@@ -715,9 +715,10 @@ function validV6(host) {
   try { new URL("http://[" + host + "]/"); return true } catch (e) { return false }
 }
 
-// is_lan_host in deck/src/lan.rs: localhost, a private IPv4 literal, IPv6 loopback or a <labels>.local name.
+// is_lan_host in deck/src/lan.rs: localhost, a private IPv4 literal other than the cloud metadata address,
+// IPv6 loopback or a <labels>.local name.
 function lanHost(host) {
-  if (host === "localhost" || privateV4(host)) return true
+  if (host === "localhost" || (privateV4(host) && host !== "169.254.169.254")) return true
   if (host.indexOf(":") >= 0) {
     try { return new URL("http://[" + host + "]/").hostname === "[::1]" } catch (e) { return false }
   }

@@ -364,6 +364,27 @@ mod tests {
         assert!(!check_url("https://8.8.8.8/", &hosts).unwrap().is_lan());
     }
 
+    /// The cloud metadata address is link-local but never a LAN host: plain http to it is
+    /// refused even when a block lists it in `hosts` (a literal host) or deck.json writes it out.
+    #[test]
+    fn plain_http_never_reaches_the_metadata_address() {
+        let hosts = vec!["169.254.169.254".to_string(), "169.254.10.10".to_string()];
+        for url in [
+            "http://169.254.169.254/latest/meta-data/",
+            "http://169.254.169.254:8080/x",
+        ] {
+            let e = check_url(url, &hosts).unwrap_err();
+            assert!(e.contains("only allowed to hosts on your network"), "{e}");
+            let e = parse_url(url).unwrap_err();
+            assert!(e.contains("only allowed to hosts on your network"), "{e}");
+        }
+        assert!(!crate::lan::is_lan_host("169.254.169.254"));
+        // https to it is not a LAN request (no proxy bypass, no pinning).
+        assert!(!check_url("https://169.254.169.254/", &hosts).unwrap().is_lan());
+        // The rest of 169.254/16 is still on the user's network.
+        assert!(check_url("http://169.254.10.10/x", &hosts).unwrap().is_lan());
+    }
+
     #[test]
     fn url_scope_rules() {
         let hosts = vec!["api.github.com".to_string(), "127.0.0.1".to_string()];

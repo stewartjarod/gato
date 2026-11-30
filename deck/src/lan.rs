@@ -2,8 +2,9 @@
 //! name lookup that pins a request to the address it checked (no DNS rebinding).
 //!
 //! - A LAN host is `localhost`, a loopback or private IPv4 literal (127/8, 10/8, 172.16/12,
-//!   192.168/16, link-local 169.254/16) or a `<labels>.local` name. Plain `http` is allowed only
-//!   to such a host ([`crate::scope::parse_url`]).
+//!   192.168/16, link-local 169.254/16 except the cloud metadata address 169.254.169.254) or a
+//!   `<labels>.local` name. Plain `http` is allowed only to such a host
+//!   ([`crate::scope::parse_url`]).
 //! - A block's `hosts` entry may be exactly `{input.<name>}`: the control's value for that input
 //!   is the host, and it must be a LAN host ([`check_host_value`]); a public host still needs a
 //!   literal entry.
@@ -71,10 +72,13 @@ pub fn local_name(host: &str) -> bool {
 }
 
 /// A host plain http may reach and an input may name: `localhost`, a [`private_v4`] dotted quad
-/// or a [`local_name`]. `host` is lower case, without brackets or a port.
+/// other than [`METADATA_V4`] or a [`local_name`]. `host` is lower case, without brackets or a
+/// port.
 pub fn is_lan_host(host: &str) -> bool {
     host == "localhost"
-        || host.parse::<Ipv4Addr>().is_ok_and(private_v4)
+        || host
+            .parse::<Ipv4Addr>()
+            .is_ok_and(|ip| private_v4(ip) && ip != METADATA_V4)
         || host.parse::<Ipv6Addr>().is_ok_and(|ip| ip.is_loopback())
         || local_name(host)
 }
