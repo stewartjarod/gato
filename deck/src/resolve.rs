@@ -109,6 +109,7 @@ fn from_block(
         return Err(format!("block {name} is not for {}", kind_word(kind)));
     }
     let inputs = check_inputs(def, with).map_err(|e| format!("block {name}: {e}"))?;
+    let hosts = control_hosts(&def.hosts, &inputs).map_err(|e| format!("block {name}: {e}"))?;
     // A block for several kinds lists inputs for each; keep the ones this control fires.
     let on = def
         .on
@@ -123,11 +124,36 @@ fn from_block(
         render: def.render.clone(),
         on,
         dir: Some(def.dir.clone()),
-        hosts: def.hosts.clone(),
+        hosts,
         act: act_script(def),
         inline: None,
         deck_icon: false,
     })
+}
+
+/// A control's hosts: literal entries as written, and each `{input.<name>}` entry replaced by the
+/// control's value, which must be a host on the user's network (lower-cased).
+fn control_hosts(
+    hosts: &[String],
+    inputs: &BTreeMap<String, Value>,
+) -> Result<Vec<String>, String> {
+    hosts
+        .iter()
+        .map(|h| {
+            let Some(input) = crate::lan::host_placeholder(h) else {
+                return Ok(h.clone());
+            };
+            let at = |e: String| format!("host input '{input}': {e}");
+            let value = match inputs.get(input) {
+                Some(v) if crate::secrets::secret_name(v).is_some() => {
+                    return Err(at("cannot be a secret".into()))
+                }
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(at("is not set".into())),
+            };
+            crate::lan::check_host_value(&value).map_err(at)
+        })
+        .collect()
 }
 
 /// The script a `block` action runs: `act`, else a program state's literal relative `run`
@@ -262,6 +288,50 @@ mod tests {
 
     fn store() -> BlockStore {
         BlockStore::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/blocks"))
+    }
+
+    /// A store holding one block written from `block` (a JSON object without schema/name).
+    fn one_block(tag: &str, block: Value) -> (BlockStore, PathBuf) {
+        let root = crate::testutil::unit_tmp(&format!("resolve-{tag}"));
+        let dir = root.join("lan");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut doc = json!({"schema": 1, "name": "lan", "description": "d", "controls": ["key"]});
+        for (k, v) in block.as_object().unwrap() {
+            doc[k] = v.clone();
+        }
+        std::fs::write(dir.join("block.json"), doc.to_string()).unwrap();
+        (BlockStore::load(&root), root)
+    }
+
+    fn lan_key(host: Value) -> KeyCfg {
+        KeyCfg {
+            use_block: Some("lan".into()),
+            with: [("host".to_string(), host)].into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn input_bound_hosts_take_the_controls_lan_host() {
+        let (store, root) = one_block(
+            "hosts",
+            json!({"inputs": {"host": {"type": "string", "required": true}},
+                   "hosts": ["{input.host}", "api.example.org"]}),
+        );
+        let r = resolve_key(&lan_key(json!("HA.local")), &store).unwrap();
+        assert_eq!(r.hosts, vec!["ha.local", "api.example.org"]);
+        let r = resolve_key(&lan_key(json!("192.168.1.5")), &store).unwrap();
+        assert_eq!(r.hosts, vec!["192.168.1.5", "api.example.org"]);
+        for bad in ["8.8.8.8", "example.com", "ha.local:8123", "secret:ha"] {
+            let e = resolve_key(&lan_key(json!(bad)), &store).unwrap_err();
+            assert!(
+                e.starts_with("block lan: host input 'host': "),
+                "{bad}: {e}"
+            );
+        }
+        let e = resolve_key(&lan_key(json!("secret:ha")), &store).unwrap_err();
+        assert!(e.contains("cannot be a secret"), "{e}");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     fn cmd(run: &str) -> Action {

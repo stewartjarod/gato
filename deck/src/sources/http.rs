@@ -1,4 +1,5 @@
-//! The `http` state behavior: fetch JSON every `every` seconds (default 60, at least 10).
+//! The `http` state behavior: fetch JSON every `every` seconds (default 60, at least 10), and
+//! the request the `http` action sends ([`HttpRequest`]).
 //!
 //! - `url` (template; secret inputs render empty) is checked with [`scope::check_url`] before
 //!   every request, and curl is given only the URL rebuilt from the checked pieces.
@@ -9,11 +10,16 @@
 //!
 //! curl runs as `curl -q … -K -`: the URL and headers go in a config on stdin, so neither
 //! headers nor secrets are ever on argv; `-q` keeps `~/.curlrc` out. 5 s timeout, 256 KiB body
-//! (`--max-filesize` and the runner's cap), `--proto =https` (`=http,https` for loopback), no
+//! (`--max-filesize` and the runner's cap), `--proto =https` (`=http,https` for a LAN host), no
 //! redirects.
+//!
+//! A LAN host ([`crate::lan`]) also gets `noproxy = "*"` (a proxy from the environment would
+//! look the name up itself), and a `.local` name is looked up by the daemon and pinned with
+//! `resolve = "host:port:addr"`, after every address it has was checked to be private.
 
 use super::SourceSpec;
 use crate::actions::{run_bounded_input, size_text};
+use crate::lan::Resolver;
 use crate::paths;
 use crate::render::LiveOutcome;
 use crate::scope::{check_url, CheckedUrl};
@@ -30,10 +36,14 @@ pub const BODY_CAP: usize = 256 * 1024;
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 pub const DEFAULT_EVERY: u64 = 60;
 pub const MIN_EVERY: u64 = 10;
+/// The most of an `http` action's response curl reads (it is discarded, except the status).
+pub const RESPONSE_CAP: usize = 64 * 1024;
+/// The largest `http` action body, as sent.
+pub const MAX_REQUEST_BODY: usize = 64 * 1024;
 
 const KEYS: &[&str] = &["url", "path", "every", "headers"];
 
-fn header_name_ok(name: &str) -> bool {
+pub(crate) fn header_name_ok(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
@@ -41,7 +51,7 @@ fn header_name_ok(name: &str) -> bool {
 }
 
 /// No CR, LF or NUL: any of them would start a new curl config option or header.
-fn single_line(s: &str) -> bool {
+pub(crate) fn single_line(s: &str) -> bool {
     !s.contains(['\r', '\n', '\0'])
 }
 
@@ -94,10 +104,15 @@ pub struct HttpPlan {
     inputs: BTreeMap<String, Value>,
     hosts: Vec<String>,
     base_path: OsString,
+    resolver: Resolver,
     pub every: u64,
 }
 
-pub fn prepare(spec: &SourceSpec, base_path: &OsString) -> Result<HttpPlan, String> {
+pub fn prepare(
+    spec: &SourceSpec,
+    base_path: &OsString,
+    resolver: &Resolver,
+) -> Result<HttpPlan, String> {
     validate(&spec.params)?;
     let url = spec.param_text("url").unwrap_or_default();
     let headers = spec
@@ -117,6 +132,7 @@ pub fn prepare(spec: &SourceSpec, base_path: &OsString) -> Result<HttpPlan, Stri
         inputs: spec.inputs.clone(),
         hosts: spec.hosts.clone(),
         base_path: base_path.clone(),
+        resolver: resolver.clone(),
         every: spec
             .params
             .get("every")
@@ -126,13 +142,62 @@ pub fn prepare(spec: &SourceSpec, base_path: &OsString) -> Result<HttpPlan, Stri
     })
 }
 
-/// A curl config value: double-quoted, `\` and `"` escaped. Callers have refused CR/LF/NUL.
+/// A curl config value: double-quoted, with backslash, `"`, CR, LF and tab escaped (curl reads
+/// `\n`, `\r` and `\t` back as those characters). Callers refuse NUL.
 fn quoted(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// What a request needs on top of the URL and headers, written into the curl config too.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct CurlOpts {
+    /// `host:port:addr`: connect there instead of looking the name up.
+    pub resolve: Option<String>,
+    /// `noproxy = "*"`: never through a proxy from the environment.
+    pub noproxy: bool,
+    /// `POST` or `PUT`.
+    pub request: Option<&'static str>,
+    /// Sent as is with `data-raw` (never `data`, which reads a file for a leading `@`).
+    pub data: Option<String>,
+}
+
+/// The options a checked URL needs: for a LAN host no proxy, and for a `.local` name the address
+/// it was checked against ([`Resolver::pin`]). Blocking (a name lookup): worker threads only.
+pub fn lan_opts(url: &CheckedUrl, resolver: &Resolver) -> Result<CurlOpts, String> {
+    let mut opts = CurlOpts::default();
+    if url.is_lan() {
+        opts.noproxy = true;
+        if let Some(ip) = resolver.pin(&url.host)? {
+            opts.resolve = Some(format!("{}:{}:{ip}", url.host, url.port));
+        }
+    }
+    Ok(opts)
 }
 
 /// The config curl reads from stdin: the checked URL and the headers.
 pub fn curl_config(url: &CheckedUrl, headers: &[(String, String)]) -> Result<Vec<u8>, String> {
+    curl_config_with(url, headers, &CurlOpts::default())
+}
+
+/// [`curl_config`] with the extra options.
+pub fn curl_config_with(
+    url: &CheckedUrl,
+    headers: &[(String, String)],
+    opts: &CurlOpts,
+) -> Result<Vec<u8>, String> {
     let mut cfg = format!("url = {}\n", quoted(&url.url));
     for (name, value) in headers {
         if !header_name_ok(name) || !single_line(value) {
@@ -142,6 +207,21 @@ pub fn curl_config(url: &CheckedUrl, headers: &[(String, String)]) -> Result<Vec
             "header = {}\n",
             quoted(&format!("{name}: {value}"))
         ));
+    }
+    if let Some(r) = &opts.resolve {
+        cfg.push_str(&format!("resolve = {}\n", quoted(r)));
+    }
+    if opts.noproxy {
+        cfg.push_str("noproxy = \"*\"\n");
+    }
+    if let Some(m) = opts.request {
+        cfg.push_str(&format!("request = {}\n", quoted(m)));
+    }
+    if let Some(d) = &opts.data {
+        if d.contains('\0') {
+            return Err("the body has a NUL character".into());
+        }
+        cfg.push_str(&format!("data-raw = {}\n", quoted(d)));
     }
     Ok(cfg.into_bytes())
 }
@@ -154,6 +234,16 @@ pub fn curl_command(
     max_bytes: usize,
     extra: &[&std::ffi::OsStr],
 ) -> Result<Command, String> {
+    curl_command_inner(base_path, url, max_bytes, extra, true)
+}
+
+fn curl_command_inner(
+    base_path: &OsString,
+    url: &CheckedUrl,
+    max_bytes: usize,
+    extra: &[&std::ffi::OsStr],
+    fail: bool,
+) -> Result<Command, String> {
     // curl comes from the daemon's PATH, while secret-tool is pinned to /usr/bin first: secret-tool
     // is how every secret enters the daemon, so it must not be swappable. The daemon's PATH is the
     // user's own (the user unit), anyone who can change it can already run code as the user, and
@@ -161,12 +251,16 @@ pub fn curl_command(
     // argv. Shell commands run through the pinned /bin/sh (actions::SHELL).
     let curl = paths::find_in(base_path, "curl").ok_or("curl is not installed")?;
     let mut cmd = Command::new(curl);
-    cmd.args(["-q", "-sS", "--fail", "--max-time"])
+    cmd.args(["-q", "-sS"]);
+    if fail {
+        cmd.arg("--fail");
+    }
+    cmd.arg("--max-time")
         .arg(TIMEOUT.as_secs().to_string())
         .arg("--max-filesize")
         .arg(max_bytes.to_string())
         .arg("--proto")
-        .arg(if url.is_loopback() {
+        .arg(if url.is_lan() {
             "=http,https"
         } else {
             "=https"
@@ -198,38 +292,42 @@ pub fn at_path<'a>(v: &'a Value, path: &str) -> Option<&'a Value> {
     })
 }
 
-impl HttpPlan {
-    /// Header values with secrets resolved: a `"secret:<name>"` value, or a template whose
-    /// secret inputs take their keyring values.
-    fn headers(&self, secrets: &Secrets) -> Result<Vec<(String, String)>, String> {
-        let mentions_secret = |tpl: &str| {
-            self.inputs
-                .iter()
-                .any(|(k, v)| secret_name(v).is_some() && tpl.contains(&format!("input.{k}")))
-        };
-        let mut inputs = self.inputs.clone();
-        if self.headers.iter().any(|(_, t)| mentions_secret(t)) {
-            for v in inputs.values_mut() {
-                *v = secrets.resolve(v)?;
-            }
-        }
-        let empty = Value::Object(Map::new());
-        let scope = Scope {
-            state: &empty,
-            input: &inputs,
-        };
-        self.headers
+/// Header values with secrets resolved: a `"secret:<name>"` value, or a template whose secret
+/// inputs take their keyring values. `inputs` are the control's inputs as written.
+pub fn resolve_headers(
+    headers: &[(String, String)],
+    inputs: &BTreeMap<String, Value>,
+    secrets: &Secrets,
+) -> Result<Vec<(String, String)>, String> {
+    let mentions_secret = |tpl: &str| {
+        inputs
             .iter()
-            .map(|(name, tpl)| {
-                let value = match secret_name(&Value::String(tpl.clone())) {
-                    Some(secret) => secrets.lookup(secret)?,
-                    None => render_str(tpl, &scope),
-                };
-                Ok((name.clone(), value))
-            })
-            .collect()
+            .any(|(k, v)| secret_name(v).is_some() && tpl.contains(&format!("input.{k}")))
+    };
+    let mut inputs = inputs.clone();
+    if headers.iter().any(|(_, t)| mentions_secret(t)) {
+        for v in inputs.values_mut() {
+            *v = secrets.resolve(v)?;
+        }
     }
+    let empty = Value::Object(Map::new());
+    let scope = Scope {
+        state: &empty,
+        input: &inputs,
+    };
+    headers
+        .iter()
+        .map(|(name, tpl)| {
+            let value = match secret_name(&Value::String(tpl.clone())) {
+                Some(secret) => secrets.lookup(secret)?,
+                None => render_str(tpl, &scope),
+            };
+            Ok((name.clone(), value))
+        })
+        .collect()
+}
 
+impl HttpPlan {
     /// One request (blocking, on a worker thread).
     pub fn run(&self, secrets: &Secrets, cancel: &AtomicBool) -> LiveOutcome {
         match self.fetch(secrets, cancel) {
@@ -240,7 +338,9 @@ impl HttpPlan {
 
     fn fetch(&self, secrets: &Secrets, cancel: &AtomicBool) -> Result<Value, String> {
         let url = check_url(&self.url, &self.hosts)?;
-        let config = curl_config(&url, &self.headers(secrets)?)?;
+        let opts = lan_opts(&url, &self.resolver)?;
+        let headers = resolve_headers(&self.headers, &self.inputs, secrets)?;
+        let config = curl_config_with(&url, &headers, &opts)?;
         let mut cmd = curl_command(&self.base_path, &url, BODY_CAP, &[])?;
         let out = run_bounded_input(
             &mut cmd,

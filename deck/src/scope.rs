@@ -2,8 +2,8 @@
 //!
 //! A `file` path must resolve, after symlinks, inside `$HOME` or `$XDG_RUNTIME_DIR`, and never
 //! under a private store (`~/.ssh`, `~/.gnupg`, `~/.local/share/keyrings`, `~/.password-store`)
-//! or another block's folder. An `http` URL must be https (plain http only to a loopback host)
-//! and its host must be one the block declares in `hosts`.
+//! or another block's folder. An `http` URL must be https (plain http only to a host on the
+//! user's network, see [`crate::lan`]) and its host must be one the block declares in `hosts`.
 
 use crate::paths;
 use std::path::{Path, PathBuf};
@@ -111,13 +111,14 @@ pub struct CheckedUrl {
 }
 
 impl CheckedUrl {
-    /// Plain http, allowed only to a loopback host.
-    pub fn is_loopback(&self) -> bool {
-        is_loopback(&self.host)
+    /// A host on the user's network ([`crate::lan::is_lan_host`]): the only kind plain http may
+    /// reach, and the kind whose `.local` names are looked up and pinned before a request.
+    pub fn is_lan(&self) -> bool {
+        crate::lan::is_lan_host(&self.host)
     }
 }
 
-/// Check a URL against the block's declared `hosts`: https, or http to a loopback host, and the
+/// Check a URL against the block's declared `hosts`: https, or http to a LAN host, and the
 /// host (case-insensitive) must be listed. Only printable ASCII without spaces, quotes, angle
 /// brackets, braces, `|`, `^`, backticks or backslashes is accepted.
 pub fn check_url(url: &str, hosts: &[String]) -> Result<CheckedUrl, String> {
@@ -200,8 +201,10 @@ pub fn parse_url(url: &str) -> Result<CheckedUrl, String> {
             .filter(|p| *p != 0 && p.to_string().len() <= 5)
             .ok_or_else(|| format!("{url}: bad port"))?,
     };
-    if scheme == "http" && !is_loopback(&host) {
-        return Err(format!("{url}: plain http is only allowed to localhost"));
+    if scheme == "http" && !crate::lan::is_lan_host(&host) {
+        return Err(format!(
+            "{url}: plain http is only allowed to hosts on your network"
+        ));
     }
     let tail = tail.split('#').next().unwrap_or("");
     let path = if tail.starts_with('/') {
@@ -220,13 +223,6 @@ pub fn parse_url(url: &str) -> Result<CheckedUrl, String> {
         host,
         port,
     })
-}
-
-fn is_loopback(host: &str) -> bool {
-    host == "localhost"
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
 }
 
 #[cfg(test)]
@@ -344,6 +340,28 @@ mod tests {
             None
         )
         .is_err());
+    }
+
+    #[test]
+    fn plain_http_reaches_lan_hosts_only() {
+        let hosts: Vec<String> = ["192.168.1.5", "ha.local", "8.8.8.8", "nas", "10.1"]
+            .iter()
+            .map(|h| h.to_string())
+            .collect();
+        let c = check_url("http://192.168.1.5:8123/api", &hosts).unwrap();
+        assert!(c.is_lan());
+        let c = check_url("http://HA.local:8123/api/services", &hosts).unwrap();
+        assert_eq!((c.host.as_str(), c.port), ("ha.local", 8123));
+        assert!(c.is_lan());
+        assert!(check_url("https://ha.local/x", &hosts).unwrap().is_lan());
+        for bad in ["http://8.8.8.8/", "http://nas/", "http://10.1/"] {
+            let e = check_url(bad, &hosts).unwrap_err();
+            assert!(
+                e.contains("only allowed to hosts on your network"),
+                "{bad}: {e}"
+            );
+        }
+        assert!(!check_url("https://8.8.8.8/", &hosts).unwrap().is_lan());
     }
 
     #[test]

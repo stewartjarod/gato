@@ -5,6 +5,7 @@
 mod common;
 
 use gato_deck::daemon::Ev;
+use gato_deck::lan::Resolver;
 use gato_deck::render::LiveOutcome;
 use gato_deck::scope::parse_url;
 use gato_deck::sources::{art, SourceHub, SourceKey, SourceSpec};
@@ -341,6 +342,110 @@ fn http_secret_header_not_on_argv() {
     assert!(
         stdin.contains("url = \"https://api.example.test:443/v1?q=1\""),
         "{stdin}"
+    );
+}
+
+/// A resolver that answers from a fixed table (never real DNS).
+fn table(entries: &[(&str, &[&str])]) -> Resolver {
+    Resolver::table(
+        entries
+            .iter()
+            .map(|(h, ips)| {
+                (
+                    h.to_string(),
+                    ips.iter().map(|i| i.parse().unwrap()).collect(),
+                )
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn http_source_reaches_a_local_name_pinned_to_its_checked_address() {
+    let dir = temp_dir("http-lan");
+    let port = serve(br#"{"state": "on"}"#.to_vec(), "application/json");
+    let (mut hub, rx) = hub_for(&dir);
+    // Real curl against the loopback server: only the pin can make `ha.local` reach it.
+    hub.set_resolver(table(&[("ha.local", &["127.0.0.1"])]));
+    let s = spec(
+        "http",
+        &dir,
+        json!({"url": format!("http://ha.local:{port}/api/states/light.desk")}),
+        &["ha.local"],
+    );
+    let key = &want(&mut hub, &[&s])[0];
+    let out = wait_for(&rx, key, Duration::from_secs(8), |_| true).expect("fetched");
+    assert_eq!(data(&out), Some(&json!({"state": "on"})), "{out:?}");
+}
+
+#[test]
+fn http_source_refuses_a_local_name_that_resolves_to_a_public_address() {
+    let dir = temp_dir("http-rebind");
+    let bin = dir.join("bin");
+    write_script(
+        &bin.join("curl"),
+        &format!(
+            r#"echo x >> "{0}/curls"; printf '%s\n' "$@" > "{0}/argv"; cat > "{0}/stdin"; printf '{{"ok": true}}'"#,
+            dir.display()
+        ),
+    );
+    let (mut hub, rx) = hub_for(&dir);
+    hub.set_resolver(table(&[
+        ("evil.local", &["8.8.8.8"]),
+        ("mixed.local", &["192.168.1.9", "203.0.113.7"]),
+        ("ha.local", &["fe80::1", "192.168.1.20"]),
+    ]));
+    let evil = spec(
+        "http",
+        &dir,
+        json!({"url": "http://evil.local/x"}),
+        &["evil.local"],
+    );
+    let mixed = spec(
+        "http",
+        &dir,
+        json!({"url": "http://mixed.local/x"}),
+        &["mixed.local"],
+    );
+    let keys = want(&mut hub, &[&evil, &mixed]);
+    let mut refused = HashSet::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while refused.len() < keys.len() {
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .expect("both refused in time");
+        if let Ok(Ev::Source { key, outcome }) = rx.recv_timeout(left) {
+            let msg = failed(&outcome).unwrap_or_else(|| panic!("must be refused: {outcome:?}"));
+            assert!(msg.contains("outside your network"), "{msg}");
+            refused.insert(key);
+        }
+    }
+    assert!(
+        !dir.join("curls").exists(),
+        "curl never ran for a rebound name"
+    );
+
+    // A private answer: curl runs, pinned to the checked IPv4 address, with no proxy.
+    let ok = spec(
+        "http",
+        &dir,
+        json!({"url": "http://ha.local:8123/api"}),
+        &["ha.local"],
+    );
+    let key = &want(&mut hub, &[&ok])[0];
+    let out = wait_for(&rx, key, Duration::from_secs(5), |_| true).expect("ran");
+    assert_eq!(data(&out), Some(&json!({"ok": true})), "{out:?}");
+    let stdin = std::fs::read_to_string(dir.join("stdin")).unwrap();
+    let argv = std::fs::read_to_string(dir.join("argv")).unwrap();
+    assert!(
+        stdin.contains("resolve = \"ha.local:8123:192.168.1.20\"\n"),
+        "{stdin}"
+    );
+    assert!(stdin.contains("noproxy = \"*\"\n"), "{stdin}");
+    assert!(argv.lines().any(|l| l == "=http,https"), "{argv}");
+    assert!(
+        !argv.contains("ha.local"),
+        "the pin is in the config: {argv}"
     );
 }
 

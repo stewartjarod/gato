@@ -16,6 +16,7 @@ pub mod face;
 pub mod gesture;
 pub mod hotplug;
 pub mod input;
+pub mod lan;
 pub mod lock;
 pub mod model;
 pub mod paths;

@@ -396,6 +396,8 @@ pub struct SourceHub {
     /// `PATH` children get (plus `~/.local/bin`) and `secret-tool` is found on.
     base_path: OsString,
     secrets: Arc<Secrets>,
+    /// Looks up `.local` names for `http` sources and actions (the system resolver by default).
+    resolver: crate::lan::Resolver,
     sources: HashMap<SourceKey, Running>,
     last: HashMap<SourceKey, LiveOutcome>,
     files: Arc<file::Watch>,
@@ -426,6 +428,7 @@ impl SourceHub {
             results_tx,
             results_rx,
             secrets: Arc::new(secrets),
+            resolver: crate::lan::Resolver::system(),
             files: Arc::new(file::Watch::default()),
             pipewire: Arc::new(pipewire::Monitor::new(base_path.clone())),
             mpris: Arc::new(mpris::Monitor::new(base_path.clone(), art::default_dir())),
@@ -444,6 +447,17 @@ impl SourceHub {
     /// The keyring lookups children's secrets go through.
     pub fn secrets(&self) -> Arc<Secrets> {
         self.secrets.clone()
+    }
+
+    /// The name lookups `http` sources and actions pin `.local` hosts with.
+    pub fn resolver(&self) -> crate::lan::Resolver {
+        self.resolver.clone()
+    }
+
+    /// Replace the resolver (tests: a fixed table, never real DNS). Sources started earlier keep
+    /// the one they started with.
+    pub fn set_resolver(&mut self, resolver: crate::lan::Resolver) {
+        self.resolver = resolver;
     }
 
     /// Where cover art is cached (default `~/.cache/gato/art`). Set it before any `mpris`
@@ -528,7 +542,7 @@ impl SourceHub {
                 })
             }
             "http" => {
-                let plan = http::prepare(spec, &self.base_path)?;
+                let plan = http::prepare(spec, &self.base_path, &self.resolver)?;
                 Ok(Kind::Poll(PollSlot::new(PollPlan::Http(plan))))
             }
             "clock" => Ok(Kind::Held {

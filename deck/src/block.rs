@@ -210,6 +210,7 @@ pub fn parse_block(text: &str, dir: &Path) -> Result<BlockDef, String> {
         None => Vec::new(),
         Some(v) => string_list(v, "hosts")?,
     };
+    check_hosts(&hosts, &inputs)?;
     let act = parse_act(obj.get("act"))?;
     let tags = match obj.get("tags") {
         None => Vec::new(),
@@ -231,6 +232,31 @@ pub fn parse_block(text: &str, dir: &Path) -> Result<BlockDef, String> {
         requires,
         dir: dir.to_path_buf(),
     })
+}
+
+/// `hosts` entries: a literal host as before, or exactly `{input.<name>}` for a declared string
+/// input (the control's value must then be a host on the user's network, see
+/// [`crate::lan::check_host_value`]). A placeholder anywhere else is refused, so no input can
+/// pick part of a public host name.
+fn check_hosts(hosts: &[String], inputs: &BTreeMap<String, InputSpec>) -> Result<(), String> {
+    for h in hosts {
+        if !h.contains(['{', '}']) {
+            continue;
+        }
+        let Some(name) = crate::lan::host_placeholder(h) else {
+            return Err(format!(
+                "hosts: '{h}' must be a host name or exactly {{input.<name>}}"
+            ));
+        };
+        match inputs.get(name) {
+            None => return Err(format!("hosts: '{h}' names no input")),
+            Some(spec) if spec.kind != InputKind::String => {
+                return Err(format!("hosts: '{h}' must name a string input"))
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// `act`: a script path inside the block folder, written literally (no placeholders).
@@ -664,6 +690,38 @@ mod tests {
             st(json!({"use": "clock", "background": "yes"})).unwrap_err(),
             "state: 'background' must be true or false"
         );
+    }
+
+    #[test]
+    fn input_bound_hosts_parse() {
+        let inputs = json!({"host": {"type": "string"}, "n": {"type": "number"}});
+        let def =
+            parse_demo(json!({"inputs": inputs, "hosts": ["{input.host}", "api.example.org"]}))
+                .unwrap();
+        assert_eq!(def.hosts, vec!["{input.host}", "api.example.org"]);
+        for (hosts, err) in [
+            (
+                json!(["{input.nope}"]),
+                "hosts: '{input.nope}' names no input",
+            ),
+            (
+                json!(["{input.host}.example.com"]),
+                "hosts: '{input.host}.example.com' must be a host name or exactly {input.<name>}",
+            ),
+            (
+                json!(["x.{state.host}"]),
+                "hosts: 'x.{state.host}' must be a host name or exactly {input.<name>}",
+            ),
+            (
+                json!(["{input.n}"]),
+                "hosts: '{input.n}' must name a string input",
+            ),
+        ] {
+            assert_eq!(
+                parse_demo(json!({"inputs": inputs, "hosts": hosts})).unwrap_err(),
+                err
+            );
+        }
     }
 
     #[test]
