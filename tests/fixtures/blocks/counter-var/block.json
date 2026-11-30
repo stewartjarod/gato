@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "name": "counter-var",
+  "description": "Fixture: a daemon variable counter (var state, add/set/toggle actions).",
+  "controls": ["key", "dial"],
+  "inputs": { "name": { "type": "string", "default": "count" } },
+  "state": { "use": "var", "name": "count.{input.name}" },
+  "render": { "title": "{input.name}", "value": "{state.value|default:'0'}" },
+  "on": {
+    "press": { "type": "add", "var": "count.{input.name}", "by": 1 },
+    "hold": { "type": "set", "var": "count.{input.name}", "value": 0 },
+    "double": { "type": "sequence", "steps": [
+      { "type": "toggle", "var": "flag.{input.name}" },
+      { "type": "wait", "ms": 50 },
+      { "type": "add", "var": "count.{input.name}", "by": 10 }
+    ] },
+    "cw": { "type": "add", "var": "count.{input.name}", "by": 1 },
+    "ccw": { "type": "add", "var": "count.{input.name}", "by": -1 }
+  }
+}

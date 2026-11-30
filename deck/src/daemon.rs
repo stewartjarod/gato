@@ -24,6 +24,7 @@ use crate::server;
 use crate::sources::art::{self, UrlIcons};
 use crate::sources::{hyprland, program, SourceHub, SourceKey};
 use crate::template::{eval, parse_expr, render_str, Scope};
+use crate::vars::{VarOp, Vars};
 use elgato_streamdeck::info::Kind;
 use image::RgbImage;
 use notify::{Event as NotifyEvent, RecommendedWatcher, RecursiveMode, Watcher};
@@ -118,6 +119,8 @@ pub struct Options {
     pub watch_hotplug: bool,
     /// The Hyprland event socket, for auto page switching and `hyprland` sources. `None`: both off.
     pub hyprland: Option<hyprland::Config>,
+    /// Where daemon variables persist (`paths::vars_path()` in production).
+    pub vars: PathBuf,
 }
 
 /// A running daemon. Dropping it does not stop the daemon; call [`Handle::stop`] or [`Handle::wait`].
@@ -181,6 +184,9 @@ pub fn spawn(opts: Options) -> io::Result<Handle> {
     };
     let mut daemon = Daemon {
         url_icons,
+        vars: Vars::load(opts.vars),
+        var_error: None,
+        background_over: BTreeSet::new(),
         tx: tx.clone(),
         rx,
         enumerator: opts.enumerator,
@@ -396,6 +402,12 @@ struct Daemon {
     hub: SourceHub,
     /// `url:` key icons: the art cache, downloads in the background.
     url_icons: UrlIcons,
+    /// Daemon variables (`var` state, `set`/`toggle`/`add` actions, the `var` op).
+    vars: Vars,
+    /// The last refused variable change, logged once until the message changes.
+    var_error: Option<String>,
+    /// Background sources over the cap, logged once each time the list changes.
+    background_over: BTreeSet<SourceKey>,
     /// The latest result of each source, kept across page flips and sleep so a key shows its
     /// last value until the source reports again.
     outcomes: HashMap<SourceKey, LiveOutcome>,
@@ -440,6 +452,7 @@ impl Daemon {
             }
             self.on_tick();
         }
+        self.vars.flush();
         for deck in self.decks.values() {
             let _ = deck.cmd.send(DevCmd::Brightness(0));
         }
@@ -483,6 +496,7 @@ impl Daemon {
             self.update_wanted();
         }
         self.hub.tick(now);
+        self.vars.flush_due(now);
     }
 
     fn handle_event(&mut self, ev: Ev) {
@@ -550,6 +564,7 @@ impl Daemon {
             Ev::Nav { serial, nav } => match nav {
                 Nav::To(target) => self.change_page(&serial, target),
                 Nav::Back => self.go_back(&serial),
+                Nav::Var(op) => self.key_var(&serial, &op),
             },
             Ev::Source { key, outcome } => {
                 // A stopped source can still deliver one late result: drop it.
@@ -641,6 +656,7 @@ impl Daemon {
                     self.redraw_all();
                 }
             }
+            Op::Var(req) => self.var_op(req, reply),
             Op::Theme { palette } => match self.theme.with_overrides(&palette) {
                 Ok(p) => {
                     self.theme = p;
@@ -874,20 +890,33 @@ impl Daemon {
     }
 
     /// Tell the hub which sources are wanted: those of controls on the current page of a
-    /// connected deck. A sleeping deck keeps its sources running, as v1 did, so it wakes to
-    /// fresh values.
+    /// connected deck, plus up to [`controls::MAX_BACKGROUND`] `background` ones on its other
+    /// pages. A sleeping deck keeps its sources running, as v1 did, so it wakes to fresh values.
     fn update_wanted(&mut self) {
         self.sources_dirty = false;
-        let mut wanted: HashMap<SourceKey, BTreeSet<String>> = HashMap::new();
-        for deck in self.decks.values() {
-            for (id, key) in &self.controls.sources {
-                if id.0 == deck.serial && id.1 == deck.page {
-                    wanted
-                        .entry(key.clone())
-                        .or_default()
-                        .insert(deck.serial.clone());
-                }
+        let shown: BTreeMap<String, usize> = self
+            .decks
+            .values()
+            .map(|d| (d.serial.clone(), d.page))
+            .collect();
+        let controls::Wanted {
+            sources: wanted,
+            over_cap,
+        } = self.controls.wanted(&shown);
+        if over_cap != self.background_over {
+            if !over_cap.is_empty() {
+                let names: BTreeSet<&str> = over_cap
+                    .iter()
+                    .map(|k| self.controls.labels.get(k).map_or("?", String::as_str))
+                    .collect();
+                log::warn!(
+                    "{} background source(s) over the cap of {} run only while shown: {}",
+                    over_cap.len(),
+                    controls::MAX_BACKGROUND,
+                    names.into_iter().collect::<Vec<_>>().join(", ")
+                );
             }
+            self.background_over = over_cap;
         }
         let specs = wanted
             .keys()
@@ -924,7 +953,113 @@ impl Daemon {
             let value = self.states.get(key).cloned().unwrap_or(Value::Null);
             return (None, Some(json!({ "value": value })));
         }
+        if let Some(name) = self.controls.vars.get(id) {
+            let value = self.vars.get(name).cloned().unwrap_or(Value::Null);
+            return (None, Some(json!({ "value": value })));
+        }
         (None, None)
+    }
+
+    // ----- variables -----------------------------------------------------------------------
+
+    /// The `var` op: read or change variables over the socket.
+    fn var_op(&mut self, req: protocol::VarRequest, reply: Option<u64>) {
+        use protocol::VarRequest;
+        let result = match req {
+            VarRequest::Get { name } => crate::vars::check_name(&name).map(|()| {
+                let value = self.vars.get(&name).cloned();
+                if let Some(id) = reply {
+                    self.send_to(id, protocol::ev_var(&name, value.as_ref()));
+                }
+            }),
+            VarRequest::List => {
+                if let Some(id) = reply {
+                    let line = protocol::ev_vars(self.vars.all());
+                    self.send_to(id, line);
+                }
+                Ok(())
+            }
+            VarRequest::Set { name, value } => {
+                let op = VarOp::Set { name, value };
+                self.vars.apply(&op).map(|changed| {
+                    if changed {
+                        self.var_changed(op.name());
+                    }
+                })
+            }
+            VarRequest::Unset { name } => self.vars.unset(&name).map(|changed| {
+                if changed {
+                    self.var_changed(&name);
+                }
+            }),
+        };
+        if let Err(msg) = result {
+            self.reply_error(reply, None, "bad-request", &msg);
+        }
+    }
+
+    /// Apply a variable change a deck action made. A refusal (bad name, wrong type, over a
+    /// cap) stores nothing and is reported as an `error` event for the deck; it is logged once
+    /// until the message changes, so a storm of presses does not flood the log.
+    fn key_var(&mut self, serial: &str, op: &VarOp) {
+        match self.vars.apply(op) {
+            Ok(changed) => {
+                if changed {
+                    self.var_changed(op.name());
+                }
+            }
+            Err(msg) => self.key_var_refused(serial, msg),
+        }
+    }
+
+    /// Redraw the decks that show a control reading variable `name`.
+    fn var_changed(&mut self, name: &str) {
+        let serials: BTreeSet<String> = self
+            .controls
+            .vars
+            .iter()
+            .filter(|(id, n)| {
+                n.as_str() == name && self.decks.get(&id.0).is_some_and(|d| d.page == id.1)
+            })
+            .map(|(id, _)| id.0.clone())
+            .collect();
+        for serial in serials {
+            self.redraw_deck(&serial);
+        }
+    }
+
+    /// The change a variable action makes: its `var` rendered with the control's inputs (never
+    /// its state), `add` multiplied by the dial's ticks. `Err` when the name is not valid.
+    fn var_action(&self, action: &Action, cx: &ActCx, repeat: u8) -> Option<Result<VarOp, String>> {
+        let empty = Value::Object(Default::default());
+        let none = BTreeMap::new();
+        let scope = Scope {
+            state: &empty,
+            input: cx.tpl.as_ref().map_or(&none, |c| &c.input),
+        };
+        let name = |var: &str| -> Result<String, String> {
+            let name = render_str(var, &scope);
+            crate::vars::check_name(&name)?;
+            Ok(name)
+        };
+        Some(match action {
+            Action::Set { var, value } => name(var).map(|name| VarOp::Set {
+                name,
+                value: value.clone(),
+            }),
+            Action::ToggleVar { var } => name(var).map(|name| VarOp::Toggle { name }),
+            Action::Add { var, by } => name(var).and_then(|name| {
+                let by = if repeat > 1 {
+                    let times = serde_json::Number::from(repeat);
+                    crate::vars::mul_number(by, &times)
+                        .ok_or_else(|| format!("var '{name}' would not be a finite number"))?
+                } else {
+                    by.clone()
+                };
+                Ok(VarOp::Add { name, by })
+            }),
+            _ => return None,
+        })
     }
 
     // ----- devices -------------------------------------------------------------------------
@@ -1621,7 +1756,23 @@ impl Daemon {
                 self.spawn_steps(serial, steps, SEQUENCE_TIMEOUT, refresh);
             }
             Action::Wait { .. } => log::warn!("wait is only valid inside a sequence"),
+            Action::Set { .. } | Action::ToggleVar { .. } | Action::Add { .. } => {
+                match self.var_action(&action, cx, repeat) {
+                    Some(Ok(op)) => self.key_var(serial, &op),
+                    Some(Err(msg)) => self.key_var_refused(serial, msg),
+                    None => {}
+                }
+            }
         }
+    }
+
+    /// Report a refused variable action (an `error` event for the deck, code `var`).
+    fn key_var_refused(&mut self, serial: &str, msg: String) {
+        if self.var_error.as_deref() != Some(msg.as_str()) {
+            log::warn!("deck {serial}: {msg}");
+            self.var_error = Some(msg.clone());
+        }
+        self.broadcast(protocol::ev_error_for(serial, "var", &msg));
     }
 
     /// Flatten an action into worker steps on this thread: templates rendered, toggles decided
@@ -1657,6 +1808,14 @@ impl Daemon {
             Action::Block { input } => {
                 if let Some(plan) = self.act_plan(input.as_deref(), cx) {
                     out.push(Step::Act(Box::new(plan)));
+                }
+            }
+            // Applied by the daemon when the worker reaches the step, after earlier waits.
+            Action::Set { .. } | Action::ToggleVar { .. } | Action::Add { .. } => {
+                match self.var_action(action, cx, 1) {
+                    Some(Ok(op)) => out.push(Step::Nav(Nav::Var(op))),
+                    Some(Err(msg)) => log::warn!("variable step skipped: {msg}"),
+                    None => {}
                 }
             }
         }

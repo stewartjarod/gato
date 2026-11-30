@@ -169,6 +169,7 @@ fn run() -> Result<ExitCode, String> {
         watch_lock: true,
         watch_hotplug: args.fake.is_none(),
         hyprland: hyprland_socket(),
+        vars: paths::vars_path(),
     };
     let handle = daemon::spawn(opts).map_err(|e| format!("cannot start: {e}"))?;
     log::info!(

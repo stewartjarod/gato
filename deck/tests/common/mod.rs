@@ -184,6 +184,7 @@ pub fn start_daemon_full(
         watch_lock: false,
         watch_hotplug: false,
         hyprland,
+        vars: dir.join("state").join("gato").join("vars.json"),
     })
     .expect("daemon starts");
     (handle, socket, out.join(SERIAL), inputs)

@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "name": "bg-ticker",
+  "description": "Fixture: a stream source kept running off-page (background), logging each tick to a file.",
+  "controls": ["key"],
+  "inputs": { "out": { "type": "string", "required": true }, "tag": { "type": "string", "default": "a" } },
+  "state": { "use": "program", "run": "./tick.sh", "args": ["{input.out}", "{input.tag}"], "mode": "stream", "background": true },
+  "render": { "value": "{state.text}" }
+}

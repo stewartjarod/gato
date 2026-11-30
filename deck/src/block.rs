@@ -30,7 +30,7 @@ const KNOWN_KEYS: &[&str] = &[
 
 /// The native state behaviors; their params are validated by the sources module.
 const BEHAVIORS: &[&str] = &[
-    "program", "pipewire", "mpris", "hyprland", "file", "http", "clock", "gato",
+    "program", "pipewire", "mpris", "hyprland", "file", "http", "clock", "gato", "var",
 ];
 
 const RENDER_SLOTS: &[&str] = &[
@@ -136,6 +136,9 @@ pub struct InputSpec {
 pub struct StateSpec {
     pub behavior: String,
     pub params: Map<String, Value>,
+    /// `background: true`: the source keeps running while the block is on any page of a
+    /// connected deck, not only the shown one (at most [`crate::controls::MAX_BACKGROUND`]).
+    pub background: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -382,10 +385,16 @@ fn parse_state(v: Option<&Value>) -> Result<Option<StateSpec>, String> {
     }
     let mut params = map.clone();
     params.remove("use");
+    let background = match params.remove("background") {
+        None => false,
+        Some(Value::Bool(b)) => b,
+        Some(_) => return Err("state: 'background' must be true or false".into()),
+    };
     crate::sources::validate_params(behavior, &params).map_err(|e| format!("state: {e}"))?;
     Ok(Some(StateSpec {
         behavior: behavior.to_string(),
         params,
+        background,
     }))
 }
 
@@ -626,6 +635,34 @@ mod tests {
     }
 
     #[test]
+    fn var_state_and_background_are_read() {
+        let st = |state: Value| parse_demo(json!({ "state": state })).map(|d| d.state.unwrap());
+        let s = st(json!({"use": "var", "name": "count.{input.name}"})).unwrap();
+        assert_eq!(s.behavior, "var");
+        assert!(!s.background);
+        assert!(st(json!({"use": "var", "name": "mode"})).is_ok());
+        assert_eq!(
+            st(json!({"use": "var", "name": "Mode"})).unwrap_err(),
+            "state: var 'name': var name 'Mode' must match [a-z0-9_.-]{1,64}"
+        );
+        assert_eq!(
+            st(json!({"use": "var"})).unwrap_err(),
+            "state: var needs a non-empty string 'name'"
+        );
+        assert!(st(json!({"use": "var", "name": "a", "key": "b"})).is_err());
+        // `background` comes off the params (so it is not part of the source key).
+        let s =
+            st(json!({"use": "program", "run": "./t.sh", "mode": "stream", "background": true}))
+                .unwrap();
+        assert!(s.background);
+        assert!(!s.params.contains_key("background"));
+        assert_eq!(
+            st(json!({"use": "clock", "background": "yes"})).unwrap_err(),
+            "state: 'background' must be true or false"
+        );
+    }
+
+    #[test]
     fn parses_the_github_ci_fixture() {
         let dir = blocks_dir().join("github-ci");
         let text = std::fs::read_to_string(dir.join("block.json")).unwrap();
@@ -828,7 +865,9 @@ mod tests {
             store.names(),
             vec![
                 "bad-input",
+                "bg-ticker",
                 "clock",
+                "counter-var",
                 "github-ci",
                 "http-json",
                 "mic-toggle",

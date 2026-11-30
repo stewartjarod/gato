@@ -367,11 +367,12 @@ pub fn run_live(run: &str, every: u64) -> LiveOutcome {
     crate::sources::program::run_inline(run, every)
 }
 
-/// A page move an action asks the daemon to make.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A page move or variable change a sequence step asks the daemon to make (in step order).
+#[derive(Debug, Clone, PartialEq)]
 pub enum Nav {
     To(PageTarget),
     Back,
+    Var(crate::vars::VarOp),
 }
 
 /// One prepared step of an action run off the daemon thread: templates already rendered and
@@ -381,7 +382,8 @@ pub enum Step {
     /// A block's own script; its secrets are looked up when it runs.
     Act(Box<Plan>),
     Wait(Duration),
-    /// Applied by the daemon (`nav` in [`run_steps`]), never by the worker.
+    /// Applied by the daemon (`nav` in [`run_steps`]), never by the worker: page moves and
+    /// variable changes.
     Nav(Nav),
 }
 

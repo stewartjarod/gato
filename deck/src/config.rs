@@ -137,8 +137,12 @@ pub struct PedalCfg {
 
 /// What a control does. `to` for page is `N`, `"next"` or `"prev"`. `toggle`, `sequence`,
 /// `wait`, `back` and `block` need schema v2; `wait` is only valid as a `sequence` step.
+///
+/// `set`, `add` and the variable form of `toggle` (`{"type":"toggle","var"}`) change daemon
+/// variables ([`crate::vars`]); they are read by hand (see the `Deserialize` impl) because two
+/// `toggle` shapes share one tag.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "lowercase")]
+#[serde(tag = "type", rename_all = "lowercase", remote = "Self")]
 pub enum Action {
     Command {
         run: String,
@@ -175,6 +179,82 @@ pub enum Action {
         #[serde(default)]
         input: Option<String>,
     },
+    /// Set a variable (`var` may use `{input.*}`).
+    #[serde(skip)]
+    Set {
+        var: String,
+        value: Value,
+    },
+    /// Flip a `true`/`false` variable; an absent one becomes `true`.
+    #[serde(skip)]
+    ToggleVar {
+        var: String,
+    },
+    /// Add `by` to a number variable; an absent one starts from 0.
+    #[serde(skip)]
+    Add {
+        var: String,
+        by: serde_json::Number,
+    },
+}
+
+/// Why a `toggle` has both shapes.
+const TOGGLE_BOTH: &str = "toggle takes 'if' with 'then' and 'else', or 'var' alone";
+
+impl<'de> Deserialize<'de> for Action {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Action, D::Error> {
+        use serde::de::Error;
+        let v = Value::deserialize(d)?;
+        match var_action(&v) {
+            Some(r) => r.map_err(D::Error::custom),
+            // The derived reader (`remote = "Self"` makes it an inherent function).
+            None => Action::deserialize(v).map_err(D::Error::custom),
+        }
+    }
+}
+
+/// A variable action (`set`, `add`, `toggle` with `var`) read from `v`; `None` for any other.
+fn var_action(v: &Value) -> Option<Result<Action, String>> {
+    let obj = v.as_object()?;
+    let var = || obj.get("var").and_then(Value::as_str).map(str::to_string);
+    Some(match obj.get("type")?.as_str()? {
+        "set" => match (var(), obj.get("value")) {
+            (None, _) => Err("set needs a text 'var'".into()),
+            (_, None) => Err("set needs a 'value'".into()),
+            (Some(var), Some(value)) => Ok(Action::Set {
+                var,
+                value: value.clone(),
+            }),
+        },
+        "add" => match (var(), obj.get("by").and_then(Value::as_number)) {
+            (None, _) => Err("add needs a text 'var'".into()),
+            (_, None) => Err("add 'by' must be a number".into()),
+            (Some(var), Some(by)) => Ok(Action::Add {
+                var,
+                by: by.clone(),
+            }),
+        },
+        "toggle" if obj.contains_key("var") => {
+            if ["if", "then", "else"].iter().any(|k| obj.contains_key(*k)) {
+                Err(TOGGLE_BOTH.into())
+            } else {
+                var()
+                    .map(|var| Action::ToggleVar { var })
+                    .ok_or_else(|| "toggle 'var' must be text".into())
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// A variable action's `var`: a template; without a placeholder it must already be a name.
+fn check_var_target(kind: &str, var: &str) -> Result<(), String> {
+    let templated =
+        crate::template::has_placeholder(var).map_err(|e| format!("{kind} 'var': {e}"))?;
+    if !templated {
+        crate::vars::check_name(var).map_err(|e| format!("{kind} 'var': {e}"))?;
+    }
+    Ok(())
 }
 
 /// A live-source script: prints `{"text","icon","color","state"}` JSON every `every` seconds.
@@ -479,6 +559,19 @@ fn check_action_in(action: &Action, v2: bool, seq_depth: usize, step: bool) -> R
         }
         Action::Back => needs_v2("back"),
         Action::Block { .. } => needs_v2("block"),
+        Action::Set { var, value } => {
+            needs_v2("set")?;
+            check_var_target("set", var)?;
+            crate::vars::check_value(value).map_err(|e| format!("set 'value': {e}"))
+        }
+        Action::ToggleVar { var } => {
+            needs_v2("toggle")?;
+            check_var_target("toggle", var)
+        }
+        Action::Add { var, .. } => {
+            needs_v2("add")?;
+            check_var_target("add", var)
+        }
     }
 }
 
@@ -827,6 +920,20 @@ mod tests {
             )
             .err();
             assert_eq!(got.as_deref(), c["expect"].as_str(), "{icon}");
+        }
+    }
+
+    /// The shared variable action verdicts (tests/fixtures/deck-v2/action-cases.json, also run
+    /// by tests/deck.test.js against DeckModel.js).
+    #[test]
+    fn var_action_verdicts_match_the_shared_table() {
+        let table: Value = serde_json::from_str(&fixture("deck-v2/action-cases.json")).unwrap();
+        for c in table["cases"].as_array().unwrap() {
+            let got = serde_json::from_value::<Action>(c["action"].clone())
+                .map_err(|e| e.to_string())
+                .and_then(|a| check_action(&a, c["v2"].as_bool().unwrap()))
+                .err();
+            assert_eq!(got.as_deref(), c["expect"].as_str(), "{}", c["action"]);
         }
     }
 

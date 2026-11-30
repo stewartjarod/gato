@@ -992,6 +992,18 @@ test("per_control is refused on inline sources, like the daemon", () => {
   assert.equal(D.sourceError({ run: "date" }, true), null)
 })
 
+test("variable actions: same verdicts as the daemon (tests/fixtures/deck-v2/action-cases.json)", () => {
+  const cases = readJson(path.join(V2, "action-cases.json")).cases
+  for (const c of cases) assert.equal(D.actionError(c.action, c.v2), c.expect, JSON.stringify(c.action))
+})
+
+test("block state 'background' must be true or false, like the daemon (block.rs parse_state)", () => {
+  const block = (state) => JSON.stringify({ schema: 1, name: "t", description: "d", controls: ["key"], state })
+  assert.equal(D.parseBlockDef(block({ use: "clock", background: true }), "t").ok, true)
+  assert.equal(D.parseBlockDef(block({ use: "clock" }), "t").ok, true)
+  assert.equal(D.parseBlockDef(block({ use: "clock", background: "yes" }), "t").error, "state: 'background' must be true or false")
+})
+
 test("icons: same verdicts as the daemon (tests/fixtures/deck-v2/icon-cases.json)", () => {
   const cases = readJson(path.join(V2, "icon-cases.json")).cases
   for (const c of cases) assert.equal(D.iconError(c.icon, c.v2, c.inBlock), c.expect, c.icon)

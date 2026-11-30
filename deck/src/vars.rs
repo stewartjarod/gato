@@ -89,6 +89,16 @@ fn add_numbers(a: &Number, b: &Number) -> Option<Number> {
     Number::from_f64(a.as_f64()? + b.as_f64()?)
 }
 
+/// `a * b` (dial ticks times an `add`'s `by`), like [`add_numbers`].
+pub fn mul_number(a: &Number, b: &Number) -> Option<Number> {
+    if let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) {
+        if let Some(p) = x.checked_mul(y) {
+            return Some(p.into());
+        }
+    }
+    Number::from_f64(a.as_f64()? * b.as_f64()?)
+}
+
 /// Bytes one entry adds to the serialized object: `"name":value` plus a separating comma.
 fn entry_bytes(name: &str, v: &Value) -> usize {
     Value::String(name.to_string()).to_string().len() + 1 + v.to_string().len() + 1

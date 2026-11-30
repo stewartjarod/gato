@@ -81,6 +81,7 @@ fn gato_state(key: &str) -> StateSpec {
     StateSpec {
         behavior: "gato".into(),
         params,
+        background: false,
     }
 }
 
@@ -192,6 +193,7 @@ pub fn resolve_key(k: &KeyCfg, store: &BlockStore) -> Resolved {
                     Some(StateSpec {
                         behavior: "program".into(),
                         params,
+                        background: false,
                     })
                 }
                 (None, Some(key)) => Some(gato_state(key)),

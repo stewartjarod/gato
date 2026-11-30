@@ -1,5 +1,5 @@
 //! Filesystem locations. Nothing here is hardcoded to a home directory: everything is
-//! derived from the environment (`HOME`, `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR`).
+//! derived from the environment (`HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR`).
 
 use std::path::{Path, PathBuf};
 
@@ -35,6 +35,19 @@ pub fn cache_home() -> PathBuf {
         Some(v) if !v.is_empty() => PathBuf::from(v),
         _ => home().join(".cache"),
     }
+}
+
+/// `$XDG_STATE_HOME` or `~/.local/state`.
+pub fn state_home() -> PathBuf {
+    match std::env::var_os("XDG_STATE_HOME") {
+        Some(v) if !v.is_empty() => PathBuf::from(v),
+        _ => home().join(".local").join("state"),
+    }
+}
+
+/// Where daemon variables persist: `$XDG_STATE_HOME/gato/vars.json`.
+pub fn vars_path() -> PathBuf {
+    state_home().join("gato").join("vars.json")
 }
 
 /// The deck config the editor writes: `$XDG_CONFIG_HOME/omarchy/gato/deck.json`.

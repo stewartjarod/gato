@@ -92,7 +92,8 @@ impl SourceSpec {
     /// identical `(block, inputs)` controls, so they get no control id.
     pub fn for_control(rc: &ResolvedControl, control: &str) -> Option<SourceSpec> {
         let state = rc.state.as_ref()?;
-        if state.behavior == "gato" {
+        // `gato` and `var` state is the daemon's own, not a running source.
+        if state.behavior == "gato" || state.behavior == "var" {
             return None;
         }
         let per_control = rc.dir.is_some()
@@ -221,6 +222,16 @@ pub fn validate_params(behavior: &str, params: &Map<String, Value>) -> Result<()
         "gato" => {
             known_params(behavior, params, &["key"])?;
             string_param(behavior, params, "key", true)
+        }
+        "var" => {
+            known_params(behavior, params, &["name"])?;
+            string_param(behavior, params, "name", true)?;
+            // A fixed name is checked now; a templated one once rendered with the inputs.
+            let name = params["name"].as_str().unwrap_or_default();
+            if !has_placeholder(name)? {
+                crate::vars::check_name(name).map_err(|e| format!("var 'name': {e}"))?;
+            }
+            Ok(())
         }
         "clock" => {
             known_params(behavior, params, &["format", "date", "tz"])?;

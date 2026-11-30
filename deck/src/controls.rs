@@ -13,7 +13,11 @@ use crate::secrets::secret_name;
 use crate::sources::{SourceKey, SourceSpec};
 use crate::template::{render_str, shell_line, Scope};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+/// Most sources kept running off-page for `background: true` blocks (distinct sources: one
+/// shared by several controls counts once; `var` and `gato` state are not sources).
+pub const MAX_BACKGROUND: usize = 8;
 
 /// One control: (serial, page, control kind, index). Kinds are `key`, `dial`, `strip`, `pedal`.
 pub type ControlId = (String, usize, &'static str, u8);
@@ -53,6 +57,10 @@ pub struct Controls {
     pub labels: HashMap<SourceKey, String>,
     /// Controls whose state is the shell's pushed `states[key]`.
     pub gato: HashMap<ControlId, String>,
+    /// Controls whose state is the daemon variable of this name (`var` behavior, name rendered).
+    pub vars: HashMap<ControlId, String>,
+    /// Controls whose source is `background: true` (sorted: the cap keeps the first ones).
+    pub background: BTreeSet<ControlId>,
     pub errors: BTreeMap<ControlId, ControlError>,
 }
 
@@ -103,32 +111,74 @@ pub fn resolve_file(file: Option<&DeckFile>, store: &BlockStore) -> Controls {
     out
 }
 
+/// The sources to run now: `sources` maps each to the decks that show it (empty for a source
+/// kept running only for `background`), `over_cap` lists background sources past
+/// [`MAX_BACKGROUND`], which run only while shown.
+#[derive(Debug, Default, PartialEq)]
+pub struct Wanted {
+    pub sources: HashMap<SourceKey, BTreeSet<String>>,
+    pub over_cap: BTreeSet<SourceKey>,
+}
+
 impl Controls {
+    /// The sources wanted with these decks connected (serial → shown page): those of controls
+    /// on a shown page, plus, for `background` controls on any page of a connected deck, the
+    /// first [`MAX_BACKGROUND`] distinct sources in control order.
+    pub fn wanted(&self, decks: &BTreeMap<String, usize>) -> Wanted {
+        let mut out = Wanted::default();
+        for (id, key) in &self.sources {
+            if decks.get(&id.0) == Some(&id.1) {
+                out.sources
+                    .entry(key.clone())
+                    .or_default()
+                    .insert(id.0.clone());
+            }
+        }
+        let mut kept: HashSet<&SourceKey> = HashSet::new();
+        for id in self
+            .background
+            .iter()
+            .filter(|id| decks.contains_key(&id.0))
+        {
+            let Some(key) = self.sources.get(id) else {
+                continue;
+            };
+            if kept.contains(key) || kept.len() < MAX_BACKGROUND {
+                kept.insert(key);
+                out.sources.entry(key.clone()).or_default();
+            } else {
+                out.over_cap.insert(key.clone());
+            }
+        }
+        out
+    }
+
     fn add(&mut self, id: ControlId, use_block: &Option<String>, r: Resolved, v2: bool) {
         let r = if v2 {
             r.and_then(unescape_inline_source)
         } else {
             r
         };
+        // A `var` control's name, rendered with its inputs, must be a variable name.
+        let mut var_name = None;
+        let r = r.and_then(|rc| {
+            if let Some(state) = rc.state.as_ref().filter(|s| s.behavior == "var") {
+                let name = state.params.get("name").and_then(Value::as_str);
+                let name = render_param(name.unwrap_or_default(), &rc);
+                crate::vars::check_name(&name).map_err(|e| format!("state: {e}"))?;
+                var_name = Some(name);
+            }
+            Ok(rc)
+        });
+        if let Some(name) = var_name {
+            self.vars.insert(id.clone(), name);
+        }
         match &r {
             Ok(rc) => {
                 if let Some(state) = &rc.state {
                     if state.behavior == "gato" {
                         if let Some(key) = state.params.get("key").and_then(Value::as_str) {
-                            let key = if rc.block.is_some() {
-                                let empty = Value::Object(Default::default());
-                                let input = visible_inputs(&rc.inputs);
-                                render_str(
-                                    key,
-                                    &Scope {
-                                        state: &empty,
-                                        input: &input,
-                                    },
-                                )
-                            } else {
-                                key.to_string()
-                            };
-                            self.gato.insert(id.clone(), key);
+                            self.gato.insert(id.clone(), render_param(key, rc));
                         }
                     }
                 }
@@ -142,6 +192,9 @@ impl Controls {
                         });
                     self.specs.entry(key.clone()).or_insert(spec);
                     self.sources.insert(id.clone(), key);
+                    if rc.state.as_ref().is_some_and(|s| s.background) {
+                        self.background.insert(id.clone());
+                    }
                 }
             }
             Err(message) => {
@@ -156,6 +209,23 @@ impl Controls {
         }
         self.resolved.insert(id, r);
     }
+}
+
+/// A block's state param rendered with the control's inputs (secrets blank, no state); a
+/// control without a block keeps it as written.
+fn render_param(tpl: &str, rc: &resolve::ResolvedControl) -> String {
+    if rc.block.is_none() {
+        return tpl.to_string();
+    }
+    let empty = Value::Object(Default::default());
+    let input = visible_inputs(&rc.inputs);
+    render_str(
+        tpl,
+        &Scope {
+            state: &empty,
+            input: &input,
+        },
+    )
 }
 
 /// A v2 inline control's `source.run` with `{{` turned into `{` (empty input scope).
@@ -281,6 +351,92 @@ mod tests {
             control_env(&("A b:c/$(x)\n.é-1_".to_string(), 2, "key", 0)),
             "A_b_c___x__._-1_:2:key:0"
         );
+    }
+
+    #[test]
+    fn var_controls_name_their_variable_from_inputs() {
+        let keys = json!({
+            "0": {"use": "counter-var"},
+            "1": {"use": "counter-var", "with": {"name": "b"}},
+            "2": {"use": "counter-var", "with": {"name": "Bad Name"}}
+        });
+        let c = resolve_file(Some(&file(2, keys)), &store());
+        let id = |i| ("S1".to_string(), 0, "key", i);
+        assert_eq!(c.vars[&id(0)], "count.count");
+        assert_eq!(c.vars[&id(1)], "count.b");
+        assert!(!c.vars.contains_key(&id(2)));
+        assert_eq!(
+            c.errors[&id(2)].message,
+            "state: var name 'count.Bad Name' must match [a-z0-9_.-]{1,64}"
+        );
+        // A variable is not a running source.
+        assert!(c.sources.is_empty());
+    }
+
+    fn page_keys(pages: Vec<Value>) -> DeckFile {
+        let pages: Vec<Value> = pages.into_iter().map(|k| json!({ "keys": k })).collect();
+        parse(&json!({"version": 2, "decks": {"S1": {"pages": pages}}}).to_string()).unwrap()
+    }
+
+    fn decks(page: usize) -> BTreeMap<String, usize> {
+        [("S1".to_string(), page)].into()
+    }
+
+    #[test]
+    fn without_background_blocks_only_shown_sources_are_wanted() {
+        let f = page_keys(vec![
+            json!({"0": {"use": "github-ci", "with": {"repo": "a/b"}}, "1": {"source": {"run": "date"}}}),
+            json!({"0": {"use": "github-ci", "with": {"repo": "c/d"}}}),
+        ]);
+        let c = resolve_file(Some(&f), &store());
+        assert!(c.background.is_empty());
+        let w = c.wanted(&decks(0));
+        let shown: BTreeSet<SourceKey> = c
+            .sources
+            .iter()
+            .filter(|(id, _)| id.1 == 0)
+            .map(|(_, k)| k.clone())
+            .collect();
+        assert_eq!(w.sources.keys().cloned().collect::<BTreeSet<_>>(), shown);
+        assert!(w
+            .sources
+            .values()
+            .all(|s| s == &BTreeSet::from(["S1".to_string()])));
+        assert!(w.over_cap.is_empty());
+        // No deck connected: nothing runs.
+        assert_eq!(c.wanted(&BTreeMap::new()), Wanted::default());
+    }
+
+    #[test]
+    fn background_sources_run_off_page_up_to_the_cap() {
+        let ticker =
+            |tag: usize| json!({"use": "bg-ticker", "with": {"out": "/x", "tag": tag.to_string()}});
+        // Page 0: a plain source. Page 1: ten background tickers, two of them identical.
+        let mut p1 = serde_json::Map::new();
+        for i in 0..10 {
+            p1.insert(i.to_string(), ticker(i.min(8)));
+        }
+        let f = page_keys(vec![
+            json!({"0": {"use": "github-ci", "with": {"repo": "a/b"}}}),
+            Value::Object(p1),
+        ]);
+        let c = resolve_file(Some(&f), &store());
+        assert_eq!(c.background.len(), 10);
+        let w = c.wanted(&decks(0));
+        // The page-0 source (shown) and the first 8 distinct tickers (keys 0..=7); keys 8 and 9
+        // share one source, the ninth, which is over the cap.
+        assert_eq!(w.sources.len(), 1 + MAX_BACKGROUND);
+        assert_eq!(w.over_cap.len(), 1);
+        let key = |i: u8| c.sources[&("S1".to_string(), 1, "key", i)].clone();
+        assert!(w.over_cap.contains(&key(8)));
+        assert_eq!(key(8), key(9));
+        assert!(w.sources[&key(0)].is_empty(), "running, but not shown");
+        // On page 1 every ticker is shown, so all run; the cap list is the same.
+        let w1 = c.wanted(&decks(1));
+        assert_eq!(w1.sources[&key(8)], BTreeSet::from(["S1".to_string()]));
+        assert_eq!(w1.over_cap.len(), 1);
+        // Disconnected: background sources stop too.
+        assert!(c.wanted(&BTreeMap::new()).sources.is_empty());
     }
 
     #[test]

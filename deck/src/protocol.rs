@@ -62,6 +62,17 @@ pub enum Op {
         control: String,
         index: u8,
     },
+    /// Read or change daemon variables.
+    Var(VarRequest),
+}
+
+/// What a `var` op asks (`"action": "get" | "set" | "unset" | "list"`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum VarRequest {
+    Get { name: String },
+    Set { name: String, value: Value },
+    Unset { name: String },
+    List,
 }
 
 /// A request that could not be honoured. `code` is the `error` event code.
@@ -170,6 +181,22 @@ pub fn parse_op(line: &str) -> Result<Op, OpError> {
                 index,
             })
         }
+        "var" => {
+            let name = || str_field(&v, "name").map(str::to_string);
+            match v.get("action").and_then(Value::as_str) {
+                Some("get") => Ok(Op::Var(VarRequest::Get { name: name()? })),
+                Some("unset") => Ok(Op::Var(VarRequest::Unset { name: name()? })),
+                Some("list") => Ok(Op::Var(VarRequest::List)),
+                Some("set") => Ok(Op::Var(VarRequest::Set {
+                    name: name()?,
+                    value: v
+                        .get("value")
+                        .cloned()
+                        .ok_or_else(|| OpError::bad("missing 'value'"))?,
+                })),
+                _ => Err(OpError::bad("'action' must be get, set, unset or list")),
+            }
+        }
         other => Err(OpError {
             code: "unknown-op",
             message: format!("unknown op '{other}'"),
@@ -206,6 +233,16 @@ pub fn ev_input(serial: &str, control: &str, index: u8, action: &str, ticks: Opt
 /// `page` event.
 pub fn ev_page(serial: &str, page: usize) -> String {
     json!({"ev": "page", "serial": serial, "page": page}).to_string()
+}
+
+/// `var` event: the answer to a `var` `get` (`value` null and `exists` false when unset).
+pub fn ev_var(name: &str, value: Option<&Value>) -> String {
+    json!({"ev": "var", "name": name, "value": value, "exists": value.is_some()}).to_string()
+}
+
+/// `vars` event: the answer to a `var` `list`, every variable by name (at most 64 KiB of them).
+pub fn ev_vars(vars: &BTreeMap<String, Value>) -> String {
+    json!({"ev": "vars", "vars": vars}).to_string()
 }
 
 /// The most bytes of `message` an error event carries; longer messages are cut (on a character

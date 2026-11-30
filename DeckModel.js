@@ -34,8 +34,11 @@ var STREAMDECK_UI_STOP = "pkill -f '" + STREAMDECK_UI_PATTERN + "'; " +
 var DEFAULT_HAND_BACK = "streamdeck -n"
 var ACTION_TYPES = ["none", "command", "page", "gato", "hotkey"]
 // Every action type a schema v2 document may hold. ACTION_TYPES stays the list the inspector cycles through
-// (each of those has a default value); toggle, sequence, wait, back and block are edited as JSON for now.
-var ACTION_TYPES_V2 = ACTION_TYPES.concat(["toggle", "sequence", "wait", "back", "block"])
+// (each of those has a default value); toggle, sequence, wait, back, block, set and add are edited as JSON for now.
+var ACTION_TYPES_V2 = ACTION_TYPES.concat(["toggle", "sequence", "wait", "back", "block", "set", "add"])
+// Daemon variables (deck/src/vars.rs): name charset and the longest text value, in UTF-8 bytes.
+var VAR_NAME = /^[a-z0-9_.-]{1,64}$/
+var MAX_VAR_VALUE_BYTES = 256
 // Native state keys the deck can bind to (`stateFrom`, dial/strip `valueFrom`). Pushed with the `state` op.
 var STATE_KEYS = [
   "lights.on", "lights.brightness", "lights.temperature",
@@ -523,6 +526,7 @@ function actionErrorIn(a, v2, seqDepth, step) {
     }
     return hotkeyError(a.keys)
   }
+  if (a.type === "set" || a.type === "add" || (a.type === "toggle" && a.var !== undefined)) return varActionError(a, needsV2)
   if (a.type === "toggle") {
     inner = needsV2("toggle")
     if (inner) return inner
@@ -561,6 +565,45 @@ function actionErrorIn(a, v2, seqDepth, step) {
     return a.input === undefined || a.input === null || typeof a.input === "string" ? null : "block 'input' must be text"
   }
   return "unknown action type '" + a.type + "'"
+}
+
+// Mirrors var_action + check_action in deck/src/config.rs: shape first, then version 2, then the name and value.
+function varActionError(a, needsV2) {
+  var kind = a.type
+  if (kind === "toggle") {
+    if (a.if !== undefined || a.then !== undefined || a.else !== undefined) return "toggle takes 'if' with 'then' and 'else', or 'var' alone"
+    if (typeof a.var !== "string") return "toggle 'var' must be text"
+  } else if (typeof a.var !== "string") {
+    return kind + " needs a text 'var'"
+  }
+  if (kind === "set" && a.value === undefined) return "set needs a 'value'"
+  if (kind === "add" && !(typeof a.by === "number" && isFinite(a.by))) return "add 'by' must be a number"
+  var inner = needsV2(kind)
+  if (inner) return inner
+  inner = varNameTemplateError(a.var)
+  if (inner) return kind + " 'var': " + inner
+  if (kind === "set") {
+    inner = varValueError(a.value)
+    if (inner) return "set 'value': " + inner
+  }
+  return null
+}
+
+// A variable action's `var` is a template; without a placeholder it must already be a name.
+function varNameTemplateError(tpl) {
+  var inner = templateError(tpl)
+  if (inner) return inner
+  return hasPlaceholder(tpl) ? null : varNameError(tpl)
+}
+
+function varNameError(name) {
+  return VAR_NAME.test(name) ? null : "var name '" + name + "' must match [a-z0-9_.-]{1,64}"
+}
+
+function varValueError(v) {
+  if (typeof v === "boolean" || (typeof v === "number" && isFinite(v))) return null
+  if (typeof v === "string") return utf8Length(v) <= MAX_VAR_VALUE_BYTES ? null : "var value is longer than " + MAX_VAR_VALUE_BYTES + " bytes"
+  return "var value must be true, false, a number or text"
 }
 
 // Sum of every `wait` below an action (both toggle branches count, like the daemon).
@@ -1238,6 +1281,10 @@ function parseBlockDef(text, folder) {
   if (!Array.isArray(root.controls)) return bad("'controls' must be a list")
   for (var c = 0; c < root.controls.length; c++) {
     if (BLOCK_CONTROLS.indexOf(root.controls[c]) < 0) return bad("unknown control '" + root.controls[c] + "'")
+  }
+  // `background` on the state: the daemon's parse_state message (deck/src/block.rs).
+  if (isObject(root.state) && root.state.background !== undefined && typeof root.state.background !== "boolean") {
+    return bad("state: 'background' must be true or false")
   }
   var specs = root.inputs === undefined ? {} : root.inputs
   if (!isObject(specs)) return bad("'inputs' must be an object")
