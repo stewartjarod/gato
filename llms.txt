@@ -35,13 +35,30 @@ never starts it. Show the other suggested commands (setup.sh steps that ask for 
     gato check [deck.json | block-dir]   validate the deck and every installed block
     gato doctor [--fix]                  what is wrong and how to fix it; exit 0 ok, 1 problems left
     gato render <control> --out f.png    draw a control to a PNG; exit 1 if it does not resolve
-    gato ctl devices|page|brightness|reload|press|state   talk to the running daemon
+    gato ctl devices|page|brightness|reload|press|state|var   talk to the running daemon (var: daemon variables)
     gato secret set|list                 keyring secrets for blocks (list: only those saved by gato secret set)
     gato registry build <dir>            regenerate a registry index
 
 Controls: `5`, `key:5`, `key:1,0` (row,col), `dial:1`, `strip:0`, `pedal:2`. Options: `--json`, `--config`, `--blocks`,
 `--socket`, `--page`, `--deck`, `--model`, `--dry-run`, `--force`, `--state`, `--yes`.
 Exit codes: 0 ok, 1 invalid, 2 usage, 3 conflict or refused for safety (exit 3 on `add` means ask the person; `gato ctl` also exits 3 when the daemon is not running, other commands only warn), 4 not found.
+
+## Registry blocks
+
+clock, world-clock (another zone, `tz`), timer (one clock per key, rings from any page), weather, system-stats,
+github-ci, volume, mic-toggle, audio-output, sound, media-control, now-playing, launch, open-url, screenshot, lights,
+lights-dial, camera-switch, prompter, counter and toggle-var (daemon variables kept across restarts), obs-scene,
+obs-record, obs-stream and obs-mute (live OBS state over obs-websocket, OBS on this machine or the LAN, password as
+`secret:<name>`), home-assistant (`host` on the LAN, `token=secret:<name>`, `entity`; press toggles), webhook (a POST to
+a LAN service; a public webhook needs a block with its host written out) and meeting-mute (an app's mute shortcut sent
+to its window without focusing it; check each app by hand).
+
+    gato set 2 obs-scene --with scene=Camera
+    gato set 4 home-assistant --with host=homeassistant.local --with token=secret:ha --with entity=light.desk
+
+Block behaviors (docs/BLOCKS.md): program, pipewire, mpris, hyprland, file, http, obs, clock (with `tz`), gato, var.
+Actions: command, page, hotkey (optionally to a `window` class), gato, toggle, sequence, back, block, http (POST/PUT),
+obs, set, toggle with `var`, add. A block's state may be `background: true` (at most 8 per daemon).
 
 ## Installing a block from a git repository
 

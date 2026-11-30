@@ -66,7 +66,7 @@ gato page add|rename|apps|remove
 gato check [deck.json | block-dir]
 gato doctor [--fix]
 gato render <control> --out f.png
-gato ctl devices|page|brightness|reload|press|state
+gato ctl devices|page|brightness|reload|press|state|var
 gato secret set|list
 gato registry build <dir>
 ```
@@ -78,6 +78,36 @@ daemon knows the deck, pass `--deck <serial> --model <kind>`.
 Every edit takes `--dry-run`: it prints the diff and writes nothing. Look at it first for anything the user did not
 spell out. `gato set` REPLACES the whole control (block, `--with`, label, actions): it is not a merge, so repeat every
 `--with` you want to keep. `gato unset` clears it.
+
+## Blocks for common jobs
+
+All in the first-party registry (`gato info <name>` for every input):
+
+- OBS: `obs-scene` (`scene`), `obs-record`, `obs-stream`, `obs-mute` (`input`, an OBS audio input). Live state, with a
+  "No OBS" face while OBS is not reachable. OBS on another machine: `host` (a LAN address or `.local` name only). An
+  obs-websocket password goes in the keyring first, then `password=secret:<name>`.
+- `home-assistant` (`host` on the network, `token=secret:<name>` with a long-lived token, `entity`): shows the state,
+  press toggles. `webhook` (`host`, `path`, optional `secret`): a POST to a service on the network. Neither can reach a
+  public host; that needs a block with the host written out.
+- `meeting-mute` (`class`, `keys`): sends an app's mute shortcut to its window without focusing it (Discord by
+  default). Find the class in `hyprctl clients`, and tell the user to check the app by hand: some apps ignore keys
+  while unfocused.
+- `counter`, `toggle-var` (`name`): values the daemon remembers across restarts; `gato ctl var list` shows them.
+- `world-clock` (`tz`, an IANA name such as `Europe/Paris`), `timer` (one clock per key, rings from any page).
+
+```
+gato add obs-record
+gato secret set obs
+gato set 2 obs-record --with password=secret:obs
+gato add home-assistant
+gato set 4 home-assistant --with host=homeassistant.local --with token=secret:ha --with entity=light.desk
+gato add meeting-mute
+gato set 5 meeting-mute --with class=discord
+gato ctl var list
+```
+
+Writing a new block: docs/BLOCKS.md has one example per behavior (including `obs`, `var` and `clock` with `tz`), the
+`http`, `obs`, `set`/`toggle`/`add` and `hotkey` with `window` actions, `background` sources and `GATO_CONTROL`.
 
 ## Exit codes
 
@@ -124,6 +154,7 @@ found or the keyring is locked, which is not an error in the deck.
 
 ## Running daemon
 
-`gato ctl devices|page|brightness|reload|state` talk to the running daemon (`gato ctl page next`, `gato ctl brightness 40`).
+`gato ctl devices|page|brightness|reload|state|var` talk to the running daemon (`gato ctl page next`, `gato ctl brightness 40`,
+`gato ctl var get counter.count`).
 Without a daemon, edits still write deck.json and warn. `gato` refuses (exit 3) to write a version 2 deck.json when the
 running daemon is too old to load it, unless `--force`; the fix is to update the daemon, not to force.
