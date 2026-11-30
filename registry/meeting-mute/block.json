@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "name": "meeting-mute",
+  "description": "Mute in a meeting or voice app from any workspace: sends its mute shortcut to that app's window without focusing it. Defaults to Discord; check each app by hand.",
+  "controls": [
+    "key"
+  ],
+  "inputs": {
+    "class": {
+      "type": "string",
+      "default": "discord",
+      "description": "the app's window class as hyprctl clients shows it"
+    },
+    "keys": {
+      "type": "string",
+      "default": "CTRL SHIFT, M",
+      "description": "the app's mute shortcut, e.g. CTRL SHIFT, M or ALT, A"
+    },
+    "label": {
+      "type": "string",
+      "default": "Mute",
+      "description": "short name on the key"
+    }
+  },
+  "render": {
+    "icon": "glyph:󰍭",
+    "title": "{input.label}",
+    "caption": "{input.class}",
+    "color": "muted"
+  },
+  "on": {
+    "press": {
+      "type": "hotkey",
+      "keys": "{input.keys}",
+      "window": "{input.class}"
+    }
+  },
+  "tags": [
+    "meeting",
+    "mute",
+    "discord",
+    "zoom",
+    "hotkey"
+  ]
+}

@@ -100,21 +100,31 @@ fn registry_index_is_fresh() {
             "audio-output",
             "camera-switch",
             "clock",
+            "counter",
             "github-ci",
+            "home-assistant",
             "launch",
             "lights",
             "lights-dial",
             "media-control",
+            "meeting-mute",
             "mic-toggle",
             "now-playing",
+            "obs-mute",
+            "obs-record",
+            "obs-scene",
+            "obs-stream",
             "open-url",
             "prompter",
             "screenshot",
             "sound",
             "system-stats",
             "timer",
+            "toggle-var",
             "volume",
-            "weather"
+            "weather",
+            "webhook",
+            "world-clock"
         ]
     );
 }
@@ -139,6 +149,18 @@ fn every_registry_item_checks_and_derives_its_fields() {
     assert_eq!(get("mic-toggle").requires, ["wpctl"]);
     assert_eq!(get("now-playing").paths, ["{state.art}"]);
     assert!(get("clock").paths.is_empty());
+    for obs in ["obs-scene", "obs-record", "obs-stream", "obs-mute"] {
+        assert_eq!(get(obs).behaviors, ["obs"], "{obs}");
+        assert!(get(obs).hosts.is_empty(), "{obs}: OBS needs no hosts entry");
+    }
+    assert_eq!(get("home-assistant").behaviors, ["http"]);
+    assert_eq!(get("home-assistant").hosts, ["{input.host}"]);
+    assert!(get("webhook").behaviors.is_empty());
+    assert_eq!(get("webhook").hosts, ["{input.host}"]);
+    assert_eq!(get("counter").behaviors, ["var"]);
+    assert_eq!(get("toggle-var").behaviors, ["var"]);
+    assert!(get("meeting-mute").behaviors.is_empty());
+    assert_eq!(get("world-clock").behaviors, ["clock"]);
     assert!(
         index.find("http-json").is_none(),
         "the http demo is a fixture, not a registry item"
@@ -225,10 +247,11 @@ fn search_finds_registry_items_by_name_description_and_tag() {
     // A tag, a description word, no query, and no match.
     let found = |q: &str| names(&json_of(&gato(&tmp, &["search", q, "--json"]).1)["results"]);
     assert_eq!(found("cover"), ["now-playing"]);
-    assert_eq!(found("microphone"), ["mic-toggle"]);
+    assert_eq!(found("microphone"), ["mic-toggle", "obs-mute"]);
+    assert_eq!(found("obs-websocket").len(), 4);
     assert_eq!(found("zzz"), Vec::<String>::new());
     let all = json_of(&gato(&tmp, &["search", "--json"]).1);
-    assert_eq!(names(&all["results"]).len(), 18);
+    assert_eq!(names(&all["results"]).len(), 28);
     let (code, text, _) = gato(&tmp, &["search", "github"]);
     assert_eq!(code, 0);
     assert!(
@@ -257,7 +280,7 @@ fn search_lists_installed_blocks_and_survives_a_missing_registry() {
     // Installed and in the registry: one row, installed.
     assert_eq!(gato(&tmp, &["add", "clock"]).0, 0);
     let v = json_of(&gato(&tmp, &["search", "clock", "--json"]).1);
-    assert_eq!(names(&v["results"]), ["clock"]);
+    assert_eq!(names(&v["results"]), ["clock", "timer", "world-clock"]);
     assert_eq!(v["results"][0]["installed"], true);
     assert_eq!(v["results"][0]["in_registry"], true);
 }

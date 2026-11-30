@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "name": "toggle-var",
+  "description": "An on/off switch kept in a daemon variable (it survives restarts): press flips it. Other blocks and scripts can read the same variable.",
+  "controls": [
+    "key"
+  ],
+  "inputs": {
+    "name": {
+      "type": "string",
+      "required": true,
+      "description": "variable name (a-z, 0-9, _ . -), e.g. focus or live"
+    },
+    "label": {
+      "type": "string",
+      "default": "",
+      "description": "short name on the key; empty shows the variable name"
+    },
+    "on_text": {
+      "type": "string",
+      "default": "On",
+      "description": "caption while on"
+    },
+    "off_text": {
+      "type": "string",
+      "default": "Off",
+      "description": "caption while off"
+    }
+  },
+  "state": {
+    "use": "var",
+    "name": "{input.name}"
+  },
+  "render": {
+    "icon": {
+      "when": [
+        {
+          "if": "state.value",
+          "then": "glyph:󰔡"
+        }
+      ],
+      "else": "glyph:󰔢"
+    },
+    "title": {
+      "when": [
+        {
+          "if": "input.label != ''",
+          "then": "{input.label}"
+        }
+      ],
+      "else": "{input.name}"
+    },
+    "caption": {
+      "when": [
+        {
+          "if": "state.value",
+          "then": "{input.on_text}"
+        }
+      ],
+      "else": "{input.off_text}"
+    },
+    "color": {
+      "when": [
+        {
+          "if": "state.value",
+          "then": "accent"
+        }
+      ],
+      "else": "muted"
+    }
+  },
+  "on": {
+    "press": {
+      "type": "toggle",
+      "var": "{input.name}"
+    }
+  },
+  "tags": [
+    "toggle",
+    "switch",
+    "variable",
+    "mode"
+  ]
+}

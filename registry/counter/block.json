@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "name": "counter",
+  "description": "Counts presses in a daemon variable that survives restarts; hold resets it to 0. On a dial, turns count up and down.",
+  "controls": [
+    "key",
+    "dial"
+  ],
+  "inputs": {
+    "name": {
+      "type": "string",
+      "default": "count",
+      "description": "variable name (a-z, 0-9, _ . -): counters with the same name share one count"
+    },
+    "label": {
+      "type": "string",
+      "default": "Count",
+      "description": "short name on the key"
+    }
+  },
+  "state": {
+    "use": "var",
+    "name": "counter.{input.name}"
+  },
+  "render": {
+    "icon": "glyph:󰆙",
+    "title": "{input.label}",
+    "value": "{state.value|default:'0'}",
+    "color": "muted"
+  },
+  "on": {
+    "press": {
+      "type": "add",
+      "var": "counter.{input.name}",
+      "by": 1
+    },
+    "hold": {
+      "type": "set",
+      "var": "counter.{input.name}",
+      "value": 0
+    },
+    "cw": {
+      "type": "add",
+      "var": "counter.{input.name}",
+      "by": 1
+    },
+    "ccw": {
+      "type": "add",
+      "var": "counter.{input.name}",
+      "by": -1
+    }
+  },
+  "tags": [
+    "counter",
+    "tally",
+    "variable"
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "name": "home-assistant",
+  "description": "A Home Assistant entity on your network: shows its state (lit when on), press toggles it. Needs a long-lived access token kept as a secret.",
+  "controls": [
+    "key"
+  ],
+  "inputs": {
+    "host": {
+      "type": "string",
+      "required": true,
+      "description": "Home Assistant on your network: homeassistant.local or a LAN address"
+    },
+    "port": {
+      "type": "number",
+      "default": 8123,
+      "description": "Home Assistant's port"
+    },
+    "token": {
+      "type": "string",
+      "required": true,
+      "description": "secret:<name> holding a long-lived access token (your profile > Security)"
+    },
+    "entity": {
+      "type": "string",
+      "required": true,
+      "description": "entity id, e.g. light.desk or switch.fan"
+    },
+    "label": {
+      "type": "string",
+      "default": "",
+      "description": "title; empty uses the entity's friendly name"
+    }
+  },
+  "state": {
+    "use": "http",
+    "url": "http://{input.host}:{input.port}/api/states/{input.entity}",
+    "every": 30,
+    "headers": {
+      "Authorization": "Bearer {input.token}",
+      "Accept": "application/json"
+    }
+  },
+  "render": {
+    "icon": "glyph:󰟐",
+    "title": {
+      "when": [
+        {
+          "if": "input.label != ''",
+          "then": "{input.label}"
+        }
+      ],
+      "else": "{state.attributes.friendly_name|default:'Home'}"
+    },
+    "value": "{state.state}",
+    "color": {
+      "when": [
+        {
+          "if": "state.state == 'on' or state.state == 'open' or state.state == 'playing'",
+          "then": "accent"
+        },
+        {
+          "if": "state.state == 'unavailable'",
+          "then": "urgent"
+        }
+      ],
+      "else": "muted"
+    }
+  },
+  "on": {
+    "press": {
+      "type": "http",
+      "method": "POST",
+      "url": "http://{input.host}:{input.port}/api/services/homeassistant/toggle",
+      "headers": {
+        "Authorization": "Bearer {input.token}"
+      },
+      "body": {
+        "entity_id": "{input.entity}"
+      }
+    }
+  },
+  "hosts": [
+    "{input.host}"
+  ],
+  "tags": [
+    "home-assistant",
+    "smart-home",
+    "lights",
+    "lan"
+  ]
+}

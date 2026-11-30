@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "name": "webhook",
+  "description": "POST to a webhook on your network (n8n, Home Assistant, Node-RED) when pressed; the key flashes its error face on a failure. A public webhook needs its own block with the host written out.",
+  "controls": [
+    "key"
+  ],
+  "inputs": {
+    "host": {
+      "type": "string",
+      "required": true,
+      "description": "the service on your network: a LAN address or a .local name"
+    },
+    "port": {
+      "type": "number",
+      "default": 80,
+      "description": "the service's port, e.g. 5678 for n8n, 8123 for Home Assistant"
+    },
+    "path": {
+      "type": "string",
+      "required": true,
+      "description": "path after the port, without the leading /, e.g. webhook/deck"
+    },
+    "secret": {
+      "type": "string",
+      "default": "",
+      "description": "optional secret:<name> whose value is sent as the Authorization header (e.g. Bearer …); empty sends no header"
+    },
+    "label": {
+      "type": "string",
+      "default": "Webhook",
+      "description": "short name on the key"
+    }
+  },
+  "render": {
+    "icon": "glyph:󰘯",
+    "title": "{input.label}",
+    "color": "muted"
+  },
+  "on": {
+    "press": {
+      "type": "http",
+      "method": "POST",
+      "url": "http://{input.host}:{input.port}/{input.path}",
+      "headers": {
+        "Authorization": "{input.secret}"
+      },
+      "body": {
+        "source": "gato",
+        "event": "press"
+      }
+    }
+  },
+  "hosts": [
+    "{input.host}"
+  ],
+  "tags": [
+    "webhook",
+    "automation",
+    "n8n",
+    "lan"
+  ]
+}

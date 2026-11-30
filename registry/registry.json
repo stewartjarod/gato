@@ -85,6 +85,31 @@
       ]
     },
     {
+      "name": "counter",
+      "description": "Counts presses in a daemon variable that survives restarts; hold resets it to 0. On a dial, turns count up and down.",
+      "controls": [
+        "key",
+        "dial"
+      ],
+      "tags": [
+        "counter",
+        "tally",
+        "variable"
+      ],
+      "behaviors": [
+        "var"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "b392b9cc32d0ba27924edd4a8c294b107aae80300c1263bbb6a47777a8b7579e"
+        }
+      ]
+    },
+    {
       "name": "github-ci",
       "description": "Latest GitHub Actions run for a repo: green, red or running.",
       "controls": [
@@ -114,6 +139,33 @@
         {
           "path": "ci.sh",
           "sha256": "1fafe1be38e3185f13a7d158c0fba9ed6756eb95409dd15811f55f46bafe15dc"
+        }
+      ]
+    },
+    {
+      "name": "home-assistant",
+      "description": "A Home Assistant entity on your network: shows its state (lit when on), press toggles it. Needs a long-lived access token kept as a secret.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "home-assistant",
+        "smart-home",
+        "lights",
+        "lan"
+      ],
+      "behaviors": [
+        "http"
+      ],
+      "hosts": [
+        "{input.host}"
+      ],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "5e4208466f0ddccda47f47bee62225ccc1a8303ff7cf5044a79ceb3e5d2a5fa1"
         }
       ]
     },
@@ -232,6 +284,30 @@
       ]
     },
     {
+      "name": "meeting-mute",
+      "description": "Mute in a meeting or voice app from any workspace: sends its mute shortcut to that app's window without focusing it. Defaults to Discord; check each app by hand.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "meeting",
+        "mute",
+        "discord",
+        "zoom",
+        "hotkey"
+      ],
+      "behaviors": [],
+      "hosts": [],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "7e48ebecee0e04d04e5ce2d1bdfa2284b1e7486856f7eceb258dfeb43cf9a7a6"
+        }
+      ]
+    },
+    {
       "name": "mic-toggle",
       "description": "Microphone mute state; press toggles it.",
       "controls": [
@@ -284,6 +360,107 @@
         {
           "path": "block.json",
           "sha256": "ba576f96dfd5efe01bed340b3e26d81069faaf13627aefc9fa77577658388215"
+        }
+      ]
+    },
+    {
+      "name": "obs-mute",
+      "description": "Mute an OBS audio input (a mic, desktop audio): red while muted, press toggles it. Greyed out while OBS is not reachable.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "obs",
+        "mute",
+        "microphone",
+        "audio",
+        "obs-websocket"
+      ],
+      "behaviors": [
+        "obs"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "e71385ec5fcfbeb7d4f6ba32c2eb8b2d9ec709d894d07703e80bd0690a8083d9"
+        }
+      ]
+    },
+    {
+      "name": "obs-record",
+      "description": "OBS recording: red while recording, press starts or stops it. Greyed out while OBS is not reachable.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "obs",
+        "record",
+        "streaming",
+        "obs-websocket"
+      ],
+      "behaviors": [
+        "obs"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "4c7c15ae7c688020649c1e0ebcdbded36439a329474dcf25eb14f89afc3e381e"
+        }
+      ]
+    },
+    {
+      "name": "obs-scene",
+      "description": "An OBS scene: lit while it is the program scene, press switches to it. Greyed out while OBS is not reachable.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "obs",
+        "scene",
+        "streaming",
+        "obs-websocket"
+      ],
+      "behaviors": [
+        "obs"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "3b5939231c3406587f580df2ab08a64216d72a112d909b9e0c65f36cde708178"
+        }
+      ]
+    },
+    {
+      "name": "obs-stream",
+      "description": "OBS streaming: red while live, press starts or stops the stream. Greyed out while OBS is not reachable.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "obs",
+        "stream",
+        "streaming",
+        "obs-websocket"
+      ],
+      "behaviors": [
+        "obs"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "7a147704524f2d53b556bbd0d88d25fa59e778fbc764751145491d0b5b364c29"
         }
       ]
     },
@@ -459,6 +636,31 @@
       ]
     },
     {
+      "name": "toggle-var",
+      "description": "An on/off switch kept in a daemon variable (it survives restarts): press flips it. Other blocks and scripts can read the same variable.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "toggle",
+        "switch",
+        "variable",
+        "mode"
+      ],
+      "behaviors": [
+        "var"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "a8ab76e31772ceab2b563884c1b9330c183e66705b39099d6eb164937bd204e8"
+        }
+      ]
+    },
+    {
       "name": "volume",
       "description": "Output or input volume dial with mute on press.",
       "controls": [
@@ -509,6 +711,57 @@
         {
           "path": "block.json",
           "sha256": "6d693251f39e40ca17c944cd02321d7cf1d93742f23c0ea13e8b73aec78e0f2a"
+        }
+      ]
+    },
+    {
+      "name": "webhook",
+      "description": "POST to a webhook on your network (n8n, Home Assistant, Node-RED) when pressed; the key flashes its error face on a failure. A public webhook needs its own block with the host written out.",
+      "controls": [
+        "key"
+      ],
+      "tags": [
+        "webhook",
+        "automation",
+        "n8n",
+        "lan"
+      ],
+      "behaviors": [],
+      "hosts": [
+        "{input.host}"
+      ],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "a25990b88650d3eb1b215c08d94a4de125ba88f5e83a6bd8a6befc4371b53c7a"
+        }
+      ]
+    },
+    {
+      "name": "world-clock",
+      "description": "The time in another time zone, with a label and the date there as a caption.",
+      "controls": [
+        "key",
+        "strip"
+      ],
+      "tags": [
+        "time",
+        "clock",
+        "timezone",
+        "world"
+      ],
+      "behaviors": [
+        "clock"
+      ],
+      "hosts": [],
+      "paths": [],
+      "requires": [],
+      "files": [
+        {
+          "path": "block.json",
+          "sha256": "9d3eb2daa8e740b70c9c02f985757c452eaf0677f1ecf90d22b935537e4d07c9"
         }
       ]
     }

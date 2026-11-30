@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "name": "obs-record",
+  "description": "OBS recording: red while recording, press starts or stops it. Greyed out while OBS is not reachable.",
+  "controls": [
+    "key"
+  ],
+  "inputs": {
+    "host": {
+      "type": "string",
+      "default": "127.0.0.1",
+      "description": "where OBS runs: localhost, a LAN address or a .local name"
+    },
+    "port": {
+      "type": "number",
+      "default": 4455,
+      "description": "obs-websocket port (Tools > WebSocket Server Settings)"
+    },
+    "password": {
+      "type": "string",
+      "description": "secret:<name> holding the obs-websocket password; empty when OBS has none"
+    }
+  },
+  "state": {
+    "use": "obs",
+    "host": "{input.host}",
+    "port": "{input.port}",
+    "password": "{input.password}"
+  },
+  "render": {
+    "icon": {
+      "when": [
+        {
+          "if": "not state.connected",
+          "then": "glyph:󰌙"
+        },
+        {
+          "if": "state.recording",
+          "then": "glyph:󰑊"
+        }
+      ],
+      "else": "glyph:󰝦"
+    },
+    "title": "Record",
+    "caption": {
+      "when": [
+        {
+          "if": "not state.connected",
+          "then": "No OBS"
+        },
+        {
+          "if": "state.recording",
+          "then": "REC"
+        }
+      ],
+      "else": "Off"
+    },
+    "color": {
+      "when": [
+        {
+          "if": "not state.connected",
+          "then": "muted"
+        },
+        {
+          "if": "state.recording",
+          "then": "urgent"
+        }
+      ],
+      "else": "background"
+    }
+  },
+  "on": {
+    "press": {
+      "type": "obs",
+      "request": "ToggleRecord"
+    }
+  },
+  "tags": [
+    "obs",
+    "record",
+    "streaming",
+    "obs-websocket"
+  ]
+}

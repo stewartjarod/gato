@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "name": "world-clock",
+  "description": "The time in another time zone, with a label and the date there as a caption.",
+  "controls": [
+    "key",
+    "strip"
+  ],
+  "inputs": {
+    "tz": {
+      "type": "string",
+      "required": true,
+      "description": "IANA zone name, e.g. Europe/Paris or America/New_York"
+    },
+    "label": {
+      "type": "string",
+      "default": "",
+      "description": "title, e.g. Paris; empty shows the zone's last part"
+    },
+    "format": {
+      "type": "string",
+      "default": "%H:%M",
+      "description": "strftime subset: %H %M %S %I %p %a %b %d %Y"
+    }
+  },
+  "state": {
+    "use": "clock",
+    "format": "{input.format}",
+    "tz": "{input.tz}"
+  },
+  "render": {
+    "title": {
+      "when": [
+        {
+          "if": "input.label != ''",
+          "then": "{input.label}"
+        }
+      ],
+      "else": "{input.tz|basename}"
+    },
+    "value": "{state.time}",
+    "caption": "{state.date}"
+  },
+  "on": {},
+  "tags": [
+    "time",
+    "clock",
+    "timezone",
+    "world"
+  ]
+}
