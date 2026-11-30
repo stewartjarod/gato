@@ -10,7 +10,7 @@
 //! `pipewire` and `mpris`, which share one subscription per kind (one notify watcher, one
 //! `pw-dump --monitor`, one `busctl monitor`) that runs only while some source uses it.
 //! `hyprland` sources share the daemon's one Hyprland event reader, which always runs (auto page
-//! switching needs it too).
+//! switching needs it too). `obs` sources share one websocket per OBS ([`crate::obs`]).
 //!
 //! The `gato` behavior is not run here (Ruling R3): the daemon reads it from the pushed states.
 
@@ -256,6 +256,7 @@ pub fn validate_params(behavior: &str, params: &Map<String, Value>) -> Result<()
             string_param(behavior, params, "player", false)
         }
         "hyprland" => hyprland::validate(params),
+        "obs" => crate::obs::validate_params(params),
         _ => Ok(()),
     }
 }
@@ -404,6 +405,8 @@ pub struct SourceHub {
     pipewire: Arc<pipewire::Monitor>,
     mpris: Arc<mpris::Monitor>,
     hyprland: hyprland::Monitor,
+    /// The shared OBS connections (`obs` sources and actions).
+    obs: Arc<crate::obs::Pool>,
 }
 
 impl SourceHub {
@@ -433,6 +436,7 @@ impl SourceHub {
             pipewire: Arc::new(pipewire::Monitor::new(base_path.clone())),
             mpris: Arc::new(mpris::Monitor::new(base_path.clone(), art::default_dir())),
             hyprland: hyprland::Monitor::disabled(),
+            obs: Arc::default(),
             base_path,
             sources: HashMap::new(),
             last: HashMap::new(),
@@ -452,6 +456,11 @@ impl SourceHub {
     /// The name lookups `http` sources and actions pin `.local` hosts with.
     pub fn resolver(&self) -> crate::lan::Resolver {
         self.resolver.clone()
+    }
+
+    /// The shared OBS connections, which `obs` actions send through when a source holds one.
+    pub fn obs(&self) -> Arc<crate::obs::Pool> {
+        self.obs.clone()
     }
 
     /// Replace the resolver (tests: a fixed table, never real DNS). Sources started earlier keep
@@ -559,6 +568,15 @@ impl SourceHub {
             }),
             "hyprland" => Ok(Kind::Held {
                 _handle: Box::new(self.hyprland.subscribe(spec, emit())?),
+            }),
+            "obs" => Ok(Kind::Held {
+                _handle: Box::new(crate::obs::subscribe(
+                    &self.obs,
+                    spec,
+                    emit(),
+                    self.secrets.clone(),
+                    self.resolver.clone(),
+                )?),
             }),
             other => Err(format!("behavior '{other}' is not supported yet")),
         }

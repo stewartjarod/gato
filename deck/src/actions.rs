@@ -368,13 +368,14 @@ pub fn run_live(run: &str, every: u64) -> LiveOutcome {
 }
 
 /// A page move or variable change a sequence step asks the daemon to make (in step order), or
-/// the end of an `http` request (a failed one shows its control's error face for a moment).
+/// the end of an `http` or `obs` request (a failed one shows its control's error face for a
+/// moment).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Nav {
     To(PageTarget),
     Back,
     Var(crate::vars::VarOp),
-    HttpDone {
+    RequestDone {
         control: crate::controls::ControlId,
         failed: bool,
     },
@@ -387,6 +388,26 @@ pub struct HttpStep {
     pub control: crate::controls::ControlId,
 }
 
+/// An `obs` action step: where it goes, the request with its rendered data, and the control
+/// that sent it. The password is looked up on the worker.
+pub struct ObsStep {
+    pub target: crate::obs::Target,
+    pub request: &'static str,
+    pub data: serde_json::Map<String, serde_json::Value>,
+    pub pool: std::sync::Arc<crate::obs::Pool>,
+    pub resolver: crate::lan::Resolver,
+    pub control: crate::controls::ControlId,
+}
+
+impl std::fmt::Debug for ObsStep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ObsStep")
+            .field("target", &self.target.label())
+            .field("request", &self.request)
+            .finish_non_exhaustive()
+    }
+}
+
 /// One prepared step of an action run off the daemon thread: templates already rendered and
 /// toggles already decided.
 pub enum Step {
@@ -394,9 +415,12 @@ pub enum Step {
     /// A block's own script; its secrets are looked up when it runs.
     Act(Box<Plan>),
     Wait(Duration),
-    /// An `http` request; its end comes back as [`Nav::HttpDone`] (failed: an error or a status
+    /// An `http` request; its end comes back as [`Nav::RequestDone`] (failed: an error or a status
     /// outside 2xx).
     Http(Box<HttpStep>),
+    /// An `obs` request; its end comes back as [`Nav::RequestDone`] (failed: an error or OBS
+    /// refusing it).
+    Obs(Box<ObsStep>),
     /// Applied by the daemon (`nav` in [`run_steps`]), never by the worker: page moves and
     /// variable changes.
     Nav(Nav),
@@ -418,6 +442,7 @@ pub fn run_steps(steps: Vec<Step>, cap: Duration, secrets: &Secrets, nav: impl F
             Step::Nav(n) => nav(n),
             Step::Run(mut cmd) => run_step(&mut cmd, left),
             Step::Http(step) => run_http(*step, deadline, secrets, &nav),
+            Step::Obs(step) => run_obs(*step, deadline, secrets, &nav),
             Step::Act(plan) => match plan.command(secrets) {
                 Ok(mut cmd) => {
                     // Secret lookups may have used up the rest of the cap.
@@ -435,7 +460,7 @@ pub fn run_steps(steps: Vec<Step>, cap: Duration, secrets: &Secrets, nav: impl F
 }
 
 /// Send an `http` step's request and report a failure: a log line with the host and the status
-/// or reason (never the path, query, headers or body), then [`Nav::HttpDone`] either way.
+/// or reason (never the path, query, headers or body), then [`Nav::RequestDone`] either way.
 fn run_http(step: HttpStep, deadline: Instant, secrets: &Secrets, nav: &impl Fn(Nav)) {
     let host = step.request.host();
     let failed = match step.request.send(secrets, deadline) {
@@ -449,9 +474,36 @@ fn run_http(step: HttpStep, deadline: Instant, secrets: &Secrets, nav: &impl Fn(
             true
         }
     };
-    nav(Nav::HttpDone {
+    nav(Nav::RequestDone {
         control: step.control,
         failed,
+    });
+}
+
+/// Send an `obs` step's request and report a failure: a log line with the request, the host
+/// and the reason (never the password), then [`Nav::RequestDone`] either way.
+fn run_obs(step: ObsStep, deadline: Instant, secrets: &Secrets, nav: &impl Fn(Nav)) {
+    let result = step.target.password(secrets).and_then(|password| {
+        crate::obs::send_action(
+            &step.pool,
+            &step.target,
+            password.as_deref(),
+            &step.resolver,
+            step.request,
+            &step.data,
+            deadline,
+        )
+    });
+    if let Err(e) = &result {
+        log::warn!(
+            "obs action {} to {} failed: {e}",
+            step.request,
+            step.target.label()
+        );
+    }
+    nav(Nav::RequestDone {
+        control: step.control,
+        failed: result.is_err(),
     });
 }
 

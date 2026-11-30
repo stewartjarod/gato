@@ -119,6 +119,7 @@ fn deck_written(a: Action) -> Action {
 
 /// An `http` action's url and body never carry a secret input (they are not secret on the
 /// wire, in logs or in a server's access log); only headers may. Refused for the control.
+/// Nor does an `obs` action's data (it goes to OBS as is).
 fn check_http_secrets(a: &Action, inputs: &BTreeMap<String, Value>) -> Result<(), String> {
     let secret_in = |what: &str, tpl: &str| -> Result<(), String> {
         let paths = crate::template::placeholder_paths(tpl).unwrap_or_default();
@@ -129,9 +130,14 @@ fn check_http_secrets(a: &Action, inputs: &BTreeMap<String, Value>) -> Result<()
                 .get(name)
                 .is_some_and(|v| crate::secrets::secret_name(v).is_some())
             {
-                return Err(format!(
-                    "http '{what}' may not use the secret input '{name}' (secrets go in headers)"
-                ));
+                return Err(match what.strip_prefix("obs ") {
+                    Some(field) => {
+                        format!("obs '{field}' may not use the secret input '{name}'")
+                    }
+                    None => format!(
+                        "http '{what}' may not use the secret input '{name}' (secrets go in headers)"
+                    ),
+                });
             }
         }
         Ok(())
@@ -144,6 +150,10 @@ fn check_http_secrets(a: &Action, inputs: &BTreeMap<String, Value>) -> Result<()
             }
             Ok(())
         }
+        Action::Obs(o) => o.data.iter().try_for_each(|(k, v)| match v {
+            Value::String(tpl) => secret_in(&format!("obs data.{k}"), tpl),
+            _ => Ok(()),
+        }),
         Action::Toggle { then, r#else, .. } => {
             check_http_secrets(then, inputs)?;
             check_http_secrets(r#else, inputs)
@@ -477,6 +487,26 @@ mod tests {
         assert_eq!(
             resolve_key(&k, &store).unwrap_err(),
             "block lan: on 'hold': http 'body' may not use the secret input 'token' (secrets go in headers)"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn obs_data_may_not_use_secret_inputs() {
+        let (store, root) = one_block(
+            "obs-secret",
+            json!({"inputs": {"host": {"type": "string", "required": true},
+                              "mic": {"type": "string"}},
+                   "on": {"press": {"type": "obs", "request": "ToggleInputMute",
+                                    "data": {"inputName": "{input.mic}"}}}}),
+        );
+        let mut k = lan_key(json!("ha.local"));
+        k.with.insert("mic".into(), json!("Mic/Aux"));
+        assert!(resolve_key(&k, &store).is_ok(), "a plain input is fine");
+        k.with.insert("mic".into(), json!("secret:mic"));
+        assert_eq!(
+            resolve_key(&k, &store).unwrap_err(),
+            "block lan: on 'press': obs 'data.inputName' may not use the secret input 'mic'"
         );
         let _ = std::fs::remove_dir_all(root);
     }

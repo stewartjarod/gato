@@ -199,6 +199,83 @@ pub enum Action {
     /// Send one http request and keep only its status (see [`HttpAction`]).
     #[serde(skip)]
     Http(Box<HttpAction>),
+    /// Send one allowlisted request to OBS (see [`ObsAction`]).
+    #[serde(skip)]
+    Obs(Box<ObsAction>),
+}
+
+/// The `obs` action: `{"type":"obs","request":…,"data":{…}}`, one request from
+/// [`crate::obs::REQUESTS`]. `data` strings are templates of `{input.…}` values (never secret
+/// ones). It goes to the OBS the control's `obs` state connects to, or `127.0.0.1:4455` without
+/// a password when the control has none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObsAction {
+    pub request: &'static str,
+    pub data: serde_json::Map<String, Value>,
+}
+
+/// The keys an `obs` action may have.
+const OBS_KEYS: &[&str] = &["type", "request", "data"];
+
+/// Read an `obs` action's shape (checked further by [`check_obs`]).
+fn obs_action(obj: &serde_json::Map<String, Value>) -> Result<Action, String> {
+    if let Some(k) = obj.keys().find(|k| !OBS_KEYS.contains(&k.as_str())) {
+        return Err(format!("obs: unknown key '{k}'"));
+    }
+    let request = obj
+        .get("request")
+        .and_then(Value::as_str)
+        .and_then(|r| crate::obs::REQUESTS.iter().find(|(name, _)| *name == r))
+        .map(|(name, _)| *name)
+        .ok_or_else(|| {
+            let names: Vec<&str> = crate::obs::REQUESTS.iter().map(|(n, _)| *n).collect();
+            format!("obs 'request' must be one of {}", names.join(", "))
+        })?;
+    let data = match obj.get("data") {
+        None | Some(Value::Null) => serde_json::Map::new(),
+        Some(Value::Object(d)) => d.clone(),
+        Some(_) => return Err("obs 'data' must be an object".into()),
+    };
+    Ok(Action::Obs(Box::new(ObsAction { request, data })))
+}
+
+/// Check an `obs` action (after its shape): version 2 and the request's data.
+fn check_obs(o: &ObsAction, v2: bool) -> Result<(), String> {
+    if !v2 {
+        return Err("obs action needs version 2".into());
+    }
+    let fields = crate::obs::request_fields(o.request);
+    if let Some(k) = o.data.keys().find(|k| !fields.iter().any(|(f, _)| f == k)) {
+        return Err(format!("obs {}: unknown 'data.{k}'", o.request));
+    }
+    for (name, kind) in fields {
+        let what = format!("obs 'data.{name}'");
+        let Some(v) = o.data.get(*name) else {
+            return Err(format!("obs {} needs 'data.{name}'", o.request));
+        };
+        let tpl = match (kind, v) {
+            (crate::obs::Field::Text, Value::String(s)) if !s.trim().is_empty() => s,
+            (crate::obs::Field::Text, _) => return Err(format!("{what} must be non-empty text")),
+            (crate::obs::Field::Bool, Value::Bool(_)) => continue,
+            (crate::obs::Field::Bool, Value::String(s)) if s.contains('{') => s,
+            (crate::obs::Field::Bool, _) => {
+                return Err(format!(
+                    "{what} must be true, false or an {{input.…}} value"
+                ))
+            }
+        };
+        let paths = crate::template::placeholder_paths(tpl).map_err(|e| format!("{what}: {e}"))?;
+        if paths.iter().any(|p| !p.starts_with("input.")) {
+            return Err(format!("{what} may only use {{input.…}} values"));
+        }
+        if tpl.len() > crate::obs::MAX_DATA_TEXT {
+            return Err(format!(
+                "{what} is longer than {} bytes",
+                crate::obs::MAX_DATA_TEXT
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The `http` action: `{"type":"http","method":"POST"|"PUT","url":…,"headers":{…},"body":…}`.
@@ -384,12 +461,14 @@ impl<'de> Deserialize<'de> for Action {
     }
 }
 
-/// An action read by hand from `v`: a variable action (`set`, `add`, `toggle` with `var`) or
-/// `http`; `None` for any other.
+/// An action read by hand from `v`: a variable action (`set`, `add`, `toggle` with `var`),
+/// `http` or `obs`; `None` for any other.
 fn hand_action(v: &Value) -> Option<Result<Action, String>> {
     let obj = v.as_object()?;
-    if obj.get("type").and_then(Value::as_str) == Some("http") {
-        return Some(http_action(obj));
+    match obj.get("type").and_then(Value::as_str) {
+        Some("http") => return Some(http_action(obj)),
+        Some("obs") => return Some(obs_action(obj)),
+        _ => {}
     }
     let var = || obj.get("var").and_then(Value::as_str).map(str::to_string);
     Some(match obj.get("type")?.as_str()? {
@@ -769,6 +848,7 @@ fn check_action_in(
             check_var_target("add", var)
         }
         Action::Http(h) => check_http(h, v2, deck),
+        Action::Obs(o) => check_obs(o, v2),
     }
 }
 
@@ -1171,6 +1251,42 @@ mod tests {
                 .err();
             assert_eq!(got.as_deref(), c["expect"].as_str(), "{}", c["action"]);
         }
+    }
+
+    /// The shared obs verdicts (tests/fixtures/deck-v2/obs-cases.json, also run by
+    /// tests/deck.test.js against DeckModel.js): deck.json actions and block.json state params.
+    #[test]
+    fn obs_verdicts_match_the_shared_table() {
+        let table: Value = serde_json::from_str(&fixture("deck-v2/obs-cases.json")).unwrap();
+        for c in table["actions"].as_array().unwrap() {
+            let got = serde_json::from_value::<Action>(c["action"].clone())
+                .map_err(|e| e.to_string())
+                .and_then(|a| check_action(&a, c["v2"].as_bool().unwrap()))
+                .err();
+            assert_eq!(got.as_deref(), c["expect"].as_str(), "{}", c["action"]);
+        }
+        for c in table["params"].as_array().unwrap() {
+            let params = c["params"].as_object().unwrap();
+            let got = crate::sources::validate_params("obs", params).err();
+            assert_eq!(got.as_deref(), c["expect"].as_str(), "{}", c["params"]);
+        }
+    }
+
+    #[test]
+    fn obs_actions_in_blocks_take_inputs_only() {
+        use serde_json::json;
+        let a = |v: Value| serde_json::from_value::<Action>(v).unwrap();
+        assert!(
+            check_block_action(&a(json!({"type": "obs", "request": "ToggleInputMute",
+                                             "data": {"inputName": "{input.mic}"}})))
+            .is_ok()
+        );
+        assert_eq!(
+            check_block_action(&a(json!({"type": "obs", "request": "ToggleInputMute",
+                                         "data": {"inputName": "{state.mic}"}})))
+            .unwrap_err(),
+            "obs 'data.inputName' may only use {input.…} values"
+        );
     }
 
     #[test]

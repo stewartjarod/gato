@@ -17,6 +17,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+pub mod fake_obs;
+
 pub const SERIAL: &str = "TEST0001";
 pub const WAIT: Duration = Duration::from_secs(8);
 

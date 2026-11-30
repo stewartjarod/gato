@@ -30,7 +30,7 @@ const KNOWN_KEYS: &[&str] = &[
 
 /// The native state behaviors; their params are validated by the sources module.
 const BEHAVIORS: &[&str] = &[
-    "program", "pipewire", "mpris", "hyprland", "file", "http", "clock", "gato", "var",
+    "program", "pipewire", "mpris", "hyprland", "file", "http", "clock", "gato", "var", "obs",
 ];
 
 const RENDER_SLOTS: &[&str] = &[

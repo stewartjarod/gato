@@ -9,7 +9,7 @@
 use crate::actions::{self, Nav, Step, ACTION_TIMEOUT, SEQUENCE_TIMEOUT};
 use crate::autopage::{AutoPage, FocusDebounce};
 use crate::block::BlockStore;
-use crate::config::{Action, ConfigStore, DeckCfg, HttpAction, HttpBody};
+use crate::config::{Action, ConfigStore, DeckCfg, HttpAction, HttpBody, ObsAction};
 use crate::controls::{self, ControlError, ControlId, Controls};
 use crate::device::{self, Availability, DevCmd, Enumerator, OpenError, RawInput};
 use crate::gesture::{Fire, Gestures};
@@ -634,7 +634,7 @@ impl Daemon {
                 Nav::To(target) => self.change_page(&serial, target),
                 Nav::Back => self.go_back(&serial),
                 Nav::Var(op) => self.key_var(&serial, &op),
-                Nav::HttpDone { control, failed } => {
+                Nav::RequestDone { control, failed } => {
                     self.http_busy.remove(&control);
                     self.http_busy_logged.remove(&control);
                     if failed {
@@ -1836,6 +1836,11 @@ impl Daemon {
                     self.spawn_steps(serial, vec![step], ACTION_TIMEOUT, refresh);
                 }
             }
+            Action::Obs(o) => {
+                if let Some(step) = self.obs_step(&o, cx) {
+                    self.spawn_steps(serial, vec![step], ACTION_TIMEOUT, refresh);
+                }
+            }
             Action::Set { .. } | Action::ToggleVar { .. } | Action::Add { .. } => {
                 match self.var_action(&action, cx, repeat) {
                     Some(Ok(op)) => self.key_var(serial, &op),
@@ -1899,6 +1904,11 @@ impl Daemon {
                     out.push(step);
                 }
             }
+            Action::Obs(o) => {
+                if let Some(step) = self.obs_step(o, cx) {
+                    out.push(step);
+                }
+            }
             // Applied by the daemon when the worker reaches the step, after earlier waits.
             Action::Set { .. } | Action::ToggleVar { .. } | Action::Add { .. } => {
                 match self.var_action(action, cx, 1) {
@@ -1915,7 +1925,7 @@ impl Daemon {
     /// templates for the worker to fill with secrets. A block's action is held to the block's
     /// hosts; one written in deck.json (a literal url) is not.
     fn http_step(&mut self, h: &HttpAction, cx: &ActCx) -> Option<Step> {
-        if !self.claim_http(&cx.id) {
+        if !self.claim_request(&cx.id) {
             return None;
         }
         let Some(Ok(rc)) = self.controls.resolved.get(&cx.id) else {
@@ -1947,14 +1957,51 @@ impl Daemon {
         })))
     }
 
-    /// Mark a control's `http` request as in flight. False (and one log line until it is done)
+    /// An `obs` action as a worker step: the target from the control's `obs` state (or
+    /// 127.0.0.1:4455 without a password when it has none) and the data rendered with the
+    /// control's visible inputs. A refusal is a log line and the key's error face.
+    fn obs_step(&mut self, o: &ObsAction, cx: &ActCx) -> Option<Step> {
+        if !self.claim_request(&cx.id) {
+            return None;
+        }
+        let Some(Ok(rc)) = self.controls.resolved.get(&cx.id) else {
+            self.http_busy.remove(&cx.id);
+            return None;
+        };
+        let target = match rc.state.as_ref().filter(|s| s.behavior == "obs") {
+            Some(state) => crate::obs::Target::from_params(&state.params, &rc.inputs),
+            None => Ok(crate::obs::Target::default()),
+        };
+        let visible = controls::visible_inputs(&rc.inputs);
+        let data = target
+            .and_then(|t| crate::obs::render_data(o.request, &o.data, &visible).map(|d| (t, d)));
+        let (target, data) = match data {
+            Ok(v) => v,
+            Err(e) => {
+                log::warn!("obs action {} not sent: {e}", o.request);
+                self.http_busy.remove(&cx.id);
+                self.show_key_error(cx.id.clone());
+                return None;
+            }
+        };
+        Some(Step::Obs(Box::new(actions::ObsStep {
+            target,
+            request: o.request,
+            data,
+            pool: self.hub.obs(),
+            resolver: self.hub.resolver(),
+            control: cx.id.clone(),
+        })))
+    }
+
+    /// Mark a control's `http` or `obs` request as in flight. False (and one log line until it is done)
     /// while an earlier one still is: at most one request per control at a time.
-    fn claim_http(&mut self, id: &ControlId) -> bool {
+    fn claim_request(&mut self, id: &ControlId) -> bool {
         let now = Instant::now();
         if self.http_busy.get(id).is_some_and(|until| now < *until) {
             if self.http_busy_logged.insert(id.clone()) {
                 log::warn!(
-                    "http action of {}:{}:{}: still waiting for the last request; press dropped",
+                    "request action of {}:{}:{}: still waiting for the last request; press dropped",
                     id.1,
                     id.2,
                     id.3

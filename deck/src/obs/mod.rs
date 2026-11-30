@@ -1,3 +1,993 @@
-//! OBS over obs-websocket v5.
+//! OBS over obs-websocket v5: the `obs` state behavior and the `obs` action.
+//!
+//! - Where: `host` (default `127.0.0.1`) must be on the user's network ([`lan::check_host_value`]:
+//!   loopback, a private IPv4 address or a `.local` name, looked up on every connect and refused
+//!   when any address it gives is public), `port` defaults to 4455. Plain `ws://` only.
+//! - Password: only from a `secret:<name>` input, looked up in-process on a worker thread; it
+//!   never reaches argv, an environment or a log line.
+//! - One shared connection per `(host, port, sha256(password))`, alive while some `obs` source
+//!   uses it, on its own thread; it reconnects after 1 s doubling to 5 min (back to 1 s after a
+//!   connection that lasted 60 s). The daemon loop never waits on it.
+//! - State: `{connected, scene, streaming, recording, studio, preview}`, read once on connect
+//!   and then kept current by events (no polling). `connected: false` while down.
+//! - Caps: 1 MiB per message, 10 s per request, at most 64 requests waiting, connect and
+//!   handshake deadlines, a ping after 30 s of silence, and a flood guard.
+//! - Actions: only [`REQUESTS`]. They use the source's connection when there is one, else a
+//!   short-lived connection of their own (10 s in all).
 
 pub mod codec;
+pub mod session;
+
+use crate::lan::{self, Resolver};
+use crate::render::LiveOutcome;
+use crate::secrets::Secrets;
+use crate::sources::shared::{self, Emit, OnDrop, Subscribers};
+use crate::sources::stream::Backoff;
+use crate::sources::SourceSpec;
+use crate::template::{placeholder_paths, render_str, Scope};
+use serde_json::{json, Map, Value};
+use session::{Incoming, Session};
+use std::collections::{BTreeMap, HashMap};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// The host an `obs` source or action uses when none is given.
+pub const DEFAULT_HOST: &str = "127.0.0.1";
+/// obs-websocket's default port.
+pub const DEFAULT_PORT: u16 = 4455;
+/// How long one request may wait for its answer.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Most requests waiting for an answer on one connection.
+pub const MAX_OUTSTANDING: usize = 64;
+/// Longest `data` text an action may send (as written and once rendered).
+pub const MAX_DATA_TEXT: usize = 256;
+/// Longest scene name kept in the state.
+const MAX_NAME: usize = 256;
+
+/// The kind of value an action's `data` field takes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Field {
+    Text,
+    Bool,
+}
+
+/// The requests an `obs` action may send, with the `data` fields each needs (all required).
+pub const REQUESTS: &[(&str, &[(&str, Field)])] = &[
+    ("SetCurrentProgramScene", &[("sceneName", Field::Text)]),
+    ("ToggleStream", &[]),
+    ("ToggleRecord", &[]),
+    ("StartStream", &[]),
+    ("StopStream", &[]),
+    ("StartRecord", &[]),
+    ("StopRecord", &[]),
+    ("ToggleInputMute", &[("inputName", Field::Text)]),
+    (
+        "SetStudioModeEnabled",
+        &[("studioModeEnabled", Field::Bool)],
+    ),
+];
+
+/// The `data` fields of an allowlisted request (none for an unknown one).
+pub fn request_fields(request: &str) -> &'static [(&'static str, Field)] {
+    REQUESTS
+        .iter()
+        .find(|(r, _)| *r == request)
+        .map_or(&[], |(_, f)| f)
+}
+
+/// Render an action's `data` with the control's inputs (pass the visible ones: secret inputs
+/// blank). Text must be non-empty and at most [`MAX_DATA_TEXT`] bytes once rendered; a
+/// true/false field written as a template must render to `true` or `false`.
+pub fn render_data(
+    request: &str,
+    data: &Map<String, Value>,
+    inputs: &BTreeMap<String, Value>,
+) -> Result<Map<String, Value>, String> {
+    let empty = Value::Object(Map::new());
+    let scope = Scope {
+        state: &empty,
+        input: inputs,
+    };
+    let mut out = Map::new();
+    for (name, kind) in request_fields(request) {
+        let what = format!("obs 'data.{name}'");
+        let v = match (kind, data.get(*name)) {
+            (Field::Bool, Some(Value::Bool(b))) => Value::Bool(*b),
+            (Field::Bool, Some(Value::String(tpl))) => match render_str(tpl, &scope).trim() {
+                "true" => Value::Bool(true),
+                "false" => Value::Bool(false),
+                _ => return Err(format!("{what} must come out as true or false")),
+            },
+            (Field::Text, Some(Value::String(tpl))) => {
+                let text = render_str(tpl, &scope);
+                if text.trim().is_empty() {
+                    return Err(format!("{what} is empty"));
+                }
+                if text.len() > MAX_DATA_TEXT {
+                    return Err(format!("{what} is longer than {MAX_DATA_TEXT} bytes"));
+                }
+                Value::String(text)
+            }
+            _ => return Err(format!("obs {request} needs 'data.{name}'")),
+        };
+        out.insert(name.to_string(), v);
+    }
+    Ok(out)
+}
+
+/// The params an `obs` state takes.
+const PARAMS: &[&str] = &["host", "port", "password"];
+
+/// The input a `password` param names: `Some("pw")` for exactly `{input.pw}`.
+fn password_input(tpl: &str) -> Option<&str> {
+    lan::host_placeholder(tpl.trim())
+}
+
+/// Validate an `obs` state's params as written in block.json.
+pub fn validate_params(params: &Map<String, Value>) -> Result<(), String> {
+    crate::sources::known_params("obs", params, PARAMS)?;
+    let input_only = |name: &str, tpl: &str| -> Result<bool, String> {
+        let paths = placeholder_paths(tpl).map_err(|e| format!("obs '{name}': {e}"))?;
+        if paths.iter().any(|p| !p.starts_with("input.")) {
+            return Err(format!("obs '{name}' may only use {{input.…}} values"));
+        }
+        Ok(!paths.is_empty())
+    };
+    match params.get("host") {
+        None => {}
+        Some(Value::String(h)) => {
+            if !input_only("host", h)? {
+                lan::check_host_value(h).map_err(|e| format!("obs 'host' {e}"))?;
+            }
+        }
+        Some(_) => return Err("obs: 'host' must be text".into()),
+    }
+    match params.get("port") {
+        None => {}
+        Some(Value::Number(n)) => {
+            port_number(&n.to_string())?;
+        }
+        Some(Value::String(p)) => {
+            if !input_only("port", p)? {
+                port_number(p)?;
+            }
+        }
+        Some(_) => return Err(PORT_RANGE.into()),
+    }
+    match params.get("password") {
+        None => Ok(()),
+        Some(Value::String(p)) if password_input(p).is_some() => Ok(()),
+        Some(_) => Err(PASSWORD_FORM.into()),
+    }
+}
+
+const PORT_RANGE: &str = "obs 'port' must be a whole number from 1 to 65535";
+const PASSWORD_FORM: &str = "obs 'password' must be {input.<name>}, an input set to secret:<name>";
+
+fn port_number(text: &str) -> Result<u16, String> {
+    match text.trim().parse::<u16>() {
+        Ok(p) if p > 0 => Ok(p),
+        _ => Err(PORT_RANGE.into()),
+    }
+}
+
+/// Where an `obs` source or action connects: a checked LAN host, a port and the keyring name
+/// of the password (never the password itself).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub host: String,
+    pub port: u16,
+    pub password: Option<String>,
+}
+
+impl Default for Target {
+    fn default() -> Target {
+        Target {
+            host: DEFAULT_HOST.into(),
+            port: DEFAULT_PORT,
+            password: None,
+        }
+    }
+}
+
+impl Target {
+    /// The target an `obs` state's params name, with the control's inputs. Errors name the
+    /// param; a plain-text password is refused.
+    pub fn from_params(
+        params: &Map<String, Value>,
+        inputs: &BTreeMap<String, Value>,
+    ) -> Result<Target, String> {
+        let secret = |v: &Value| crate::secrets::secret_name(v).is_some();
+        let render = |name: &str| -> Result<Option<String>, String> {
+            let tpl = match params.get(name) {
+                None => return Ok(None),
+                Some(Value::Number(n)) => return Ok(Some(n.to_string())),
+                Some(Value::String(s)) => s,
+                Some(_) => return Err(format!("obs: '{name}' must be text")),
+            };
+            for p in placeholder_paths(tpl).map_err(|e| format!("obs '{name}': {e}"))? {
+                let input = p.strip_prefix("input.").unwrap_or(&p);
+                let input = input.split(['|', '.']).next().unwrap_or(input);
+                if inputs.get(input).is_some_and(secret) {
+                    return Err(format!(
+                        "obs '{name}' cannot use the secret input '{input}'"
+                    ));
+                }
+            }
+            let empty = Value::Object(Map::new());
+            let rendered = render_str(
+                tpl,
+                &Scope {
+                    state: &empty,
+                    input: inputs,
+                },
+            );
+            let rendered = rendered.trim();
+            Ok((!rendered.is_empty()).then(|| rendered.to_string()))
+        };
+        let host = render("host")?.unwrap_or_else(|| DEFAULT_HOST.into());
+        let host = lan::check_host_value(&host).map_err(|e| format!("obs 'host' {e}"))?;
+        let port = match render("port")? {
+            None => DEFAULT_PORT,
+            Some(p) => port_number(&p)?,
+        };
+        let password = match params.get("password") {
+            None => None,
+            Some(Value::String(tpl)) => {
+                let input = password_input(tpl).ok_or(PASSWORD_FORM)?;
+                match inputs.get(input) {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(s)) if s.is_empty() => None,
+                    Some(v) => match crate::secrets::secret_name(v) {
+                        Some(name) if !name.is_empty() => Some(name.to_string()),
+                        _ => {
+                            return Err(format!(
+                                "obs 'password' must come from the keyring: set input '{input}' \
+                                 to secret:<name>"
+                            ))
+                        }
+                    },
+                }
+            }
+            Some(_) => return Err(PASSWORD_FORM.into()),
+        };
+        Ok(Target {
+            host,
+            port,
+            password,
+        })
+    }
+
+    /// `host:port`, for log lines.
+    pub fn label(&self) -> String {
+        format!("{}:{}", self.host, self.port)
+    }
+
+    /// The password's value from the keyring (blocking: call on a worker).
+    pub fn password(&self, secrets: &Secrets) -> Result<Option<String>, String> {
+        self.password
+            .as_deref()
+            .map(|name| secrets.lookup(name))
+            .transpose()
+    }
+}
+
+/// What a shared connection is keyed by: host, port and the password's SHA-256 (different
+/// passwords never share a connection; the key never holds the password).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Key {
+    host: String,
+    port: u16,
+    password_sha: String,
+}
+
+impl Key {
+    pub fn new(target: &Target, password: Option<&str>) -> Key {
+        use sha2::{Digest, Sha256};
+        let password_sha = match password {
+            None => String::new(),
+            Some(p) => Sha256::digest(p.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
+        };
+        Key {
+            host: target.host.clone(),
+            port: target.port,
+            password_sha,
+        }
+    }
+
+    fn label(&self) -> String {
+        format!("{}:{}", self.host, self.port)
+    }
+}
+
+/// The address to connect to: `localhost` is 127.0.0.1 (OBS listens on IPv4), a literal is
+/// itself, and a `.local` name is looked up now and must give only private addresses.
+fn address(host: &str, port: u16, resolver: &Resolver) -> Result<SocketAddr, String> {
+    let ip = if host == "localhost" {
+        Ipv4Addr::LOCALHOST
+    } else if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        ip
+    } else {
+        resolver
+            .pin(host)?
+            .ok_or_else(|| format!("{host} is not a host on your network"))?
+    };
+    Ok(SocketAddr::new(IpAddr::V4(ip), port))
+}
+
+/// OBS's state as a block sees it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct State {
+    pub connected: bool,
+    pub scene: String,
+    pub streaming: bool,
+    pub recording: bool,
+    pub studio: bool,
+    pub preview: String,
+}
+
+impl State {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "connected": self.connected,
+            "scene": self.scene,
+            "streaming": self.streaming,
+            "recording": self.recording,
+            "studio": self.studio,
+            "preview": self.preview,
+        })
+    }
+
+    fn outcome(&self) -> LiveOutcome {
+        shared::state(self.to_json())
+    }
+}
+
+fn name_of(d: &Map<String, Value>, keys: &[&str]) -> String {
+    let name = keys
+        .iter()
+        .find_map(|k| d.get(*k).and_then(Value::as_str))
+        .unwrap_or("");
+    let mut end = name.len().min(MAX_NAME);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name[..end].to_string()
+}
+
+fn flag(d: &Map<String, Value>, key: &str) -> Option<bool> {
+    d.get(key).and_then(Value::as_bool)
+}
+
+/// The initial reads, and the preview scene read when studio mode is on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Read {
+    Scene,
+    Stream,
+    Record,
+    Studio,
+    Preview,
+}
+
+impl Read {
+    fn request(self) -> &'static str {
+        match self {
+            Read::Scene => "GetCurrentProgramScene",
+            Read::Stream => "GetStreamStatus",
+            Read::Record => "GetRecordStatus",
+            Read::Studio => "GetStudioModeEnabled",
+            Read::Preview => "GetCurrentPreviewScene",
+        }
+    }
+
+    /// Apply a successful answer; true when the preview scene must be read next.
+    fn apply(self, st: &mut State, d: &Map<String, Value>) -> bool {
+        match self {
+            Read::Scene => st.scene = name_of(d, &["sceneName", "currentProgramSceneName"]),
+            Read::Preview => st.preview = name_of(d, &["sceneName", "currentPreviewSceneName"]),
+            Read::Stream => st.streaming = flag(d, "outputActive").unwrap_or(false),
+            Read::Record => st.recording = flag(d, "outputActive").unwrap_or(false),
+            Read::Studio => {
+                st.studio = flag(d, "studioModeEnabled").unwrap_or(false);
+                return st.studio;
+            }
+        }
+        false
+    }
+}
+
+/// Apply an event; true when the preview scene must be read next.
+fn apply_event(st: &mut State, kind: &str, d: &Map<String, Value>) -> bool {
+    match kind {
+        "CurrentProgramSceneChanged" => st.scene = name_of(d, &["sceneName"]),
+        "CurrentPreviewSceneChanged" => st.preview = name_of(d, &["sceneName"]),
+        "StreamStateChanged" => {
+            if let Some(on) = flag(d, "outputActive") {
+                st.streaming = on;
+            }
+        }
+        "RecordStateChanged" => {
+            if let Some(on) = flag(d, "outputActive") {
+                st.recording = on;
+            }
+        }
+        "StudioModeStateChanged" => {
+            if let Some(on) = flag(d, "studioModeEnabled") {
+                st.studio = on;
+                if !on {
+                    st.preview.clear();
+                }
+                return on;
+            }
+        }
+        _ => {}
+    }
+    false
+}
+
+/// A request an action asked a shared connection to send.
+struct Outgoing {
+    request: &'static str,
+    data: Map<String, Value>,
+    reply: mpsc::Sender<Result<(), String>>,
+}
+
+enum Pending {
+    Read(Read),
+    Action(mpsc::Sender<Result<(), String>>),
+}
+
+#[derive(Default)]
+struct Inner {
+    /// Identified and the initial reads done.
+    up: bool,
+    stopped: bool,
+    /// Why the last attempt failed (for an action's error while down).
+    reason: Option<String>,
+    outbox: Vec<Outgoing>,
+    state: State,
+}
+
+/// One shared connection: its subscribers and the worker's view.
+struct Conn {
+    key: Key,
+    subs: Subscribers<()>,
+    inner: Mutex<Inner>,
+    wake: Condvar,
+}
+
+impl Conn {
+    fn stopped(&self) -> bool {
+        self.inner.lock().unwrap().stopped
+    }
+
+    fn publish(&self, st: &State) {
+        let outcome = st.outcome();
+        self.subs.with(|m| {
+            for sub in m.values_mut() {
+                sub.send(outcome.clone());
+            }
+        });
+    }
+
+    fn set_up(&self, st: &State) {
+        {
+            let mut g = self.inner.lock().unwrap();
+            g.up = true;
+            g.reason = None;
+            g.state = st.clone();
+        }
+        self.publish(st);
+    }
+
+    fn set_state(&self, st: &State) {
+        self.inner.lock().unwrap().state = st.clone();
+        self.publish(st);
+    }
+
+    /// Down: every waiting action fails, subscribers get `connected: false`.
+    fn set_down(&self, reason: &str) {
+        let outbox = {
+            let mut g = self.inner.lock().unwrap();
+            g.up = false;
+            g.reason = Some(reason.to_string());
+            g.state = State::default();
+            std::mem::take(&mut g.outbox)
+        };
+        for o in outbox {
+            let _ = o.reply.send(Err(reason.to_string()));
+        }
+        self.publish(&State::default());
+    }
+
+    fn take_outbox(&self) -> Vec<Outgoing> {
+        std::mem::take(&mut self.inner.lock().unwrap().outbox)
+    }
+}
+
+/// The shared OBS connections, keyed by [`Key`].
+#[derive(Default)]
+pub struct Pool {
+    conns: Mutex<HashMap<Key, Arc<Conn>>>,
+}
+
+impl Pool {
+    /// Subscribe `emit` to the connection for `key`, starting it if this is the first user.
+    /// The subscriber gets the current state at once.
+    fn join(&self, key: Key, password: Option<String>, resolver: Resolver, emit: Emit) -> u64 {
+        let mut conns = self.conns.lock().unwrap();
+        let conn = conns
+            .entry(key.clone())
+            .or_insert_with(|| {
+                let conn = Arc::new(Conn {
+                    key,
+                    subs: Subscribers::default(),
+                    inner: Mutex::new(Inner::default()),
+                    wake: Condvar::new(),
+                });
+                let worker = conn.clone();
+                thread::spawn(move || run(&worker, password.as_deref(), &resolver));
+                conn
+            })
+            .clone();
+        let (id, _) = conn.subs.add((), emit);
+        let st = conn.inner.lock().unwrap().state.clone();
+        conn.subs.with(|m| {
+            if let Some(sub) = m.get_mut(&id) {
+                sub.send(st.outcome());
+            }
+        });
+        id
+    }
+
+    /// Unsubscribe; the last one out stops the connection.
+    fn leave(&self, key: &Key, id: u64) {
+        let mut conns = self.conns.lock().unwrap();
+        let Some(conn) = conns.get(key).cloned() else {
+            return;
+        };
+        if let (_, true) = conn.subs.remove(id) {
+            conns.remove(key);
+            conn.inner.lock().unwrap().stopped = true;
+            conn.wake.notify_all();
+        }
+    }
+
+    /// How many shared connections are open (tests).
+    pub fn len(&self) -> usize {
+        self.conns.lock().unwrap().len()
+    }
+
+    /// Whether no shared connection is open.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Send a request on the shared connection for `key` and wait for the answer until
+    /// `deadline`. `None` when there is no such connection.
+    fn request(
+        &self,
+        key: &Key,
+        request: &'static str,
+        data: &Map<String, Value>,
+        deadline: Instant,
+    ) -> Option<Result<(), String>> {
+        let conn = self.conns.lock().unwrap().get(key).cloned()?;
+        let (tx, rx) = mpsc::channel();
+        {
+            let mut g = conn.inner.lock().unwrap();
+            if !g.up {
+                let why = g.reason.as_deref().unwrap_or("still connecting");
+                return Some(Err(format!("not connected to OBS ({why})")));
+            }
+            if g.outbox.len() >= MAX_OUTSTANDING {
+                return Some(Err("too many OBS requests waiting".into()));
+            }
+            g.outbox.push(Outgoing {
+                request,
+                data: data.clone(),
+                reply: tx,
+            });
+        }
+        Some(
+            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(r) => r,
+                Err(mpsc::RecvTimeoutError::Timeout) => Err(late()),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    Err("the connection to OBS dropped".into())
+                }
+            },
+        )
+    }
+}
+
+fn late() -> String {
+    format!("OBS did not answer within {} s", REQUEST_TIMEOUT.as_secs())
+}
+
+/// The worker of one shared connection: connect, serve until it fails, back off, again, until
+/// the last subscriber leaves.
+fn run(conn: &Conn, password: Option<&str>, resolver: &Resolver) {
+    let mut backoff = Backoff::new();
+    let mut last_reason: Option<String> = None;
+    let label = conn.key.label();
+    loop {
+        if conn.stopped() {
+            return;
+        }
+        let started = Instant::now();
+        let reason = match serve(conn, password, resolver, &mut last_reason) {
+            Ok(()) => return,
+            Err(r) => r,
+        };
+        conn.set_down(&reason);
+        let wait = backoff.after(started.elapsed());
+        if last_reason.as_deref() != Some(reason.as_str()) {
+            log::warn!(
+                "OBS at {label}: {reason}; trying again in {} s (and longer after each failure)",
+                wait.as_secs()
+            );
+            last_reason = Some(reason);
+        }
+        let g = conn.inner.lock().unwrap();
+        let (g, _) = conn
+            .wake
+            .wait_timeout_while(g, wait, |i| !i.stopped)
+            .unwrap();
+        if g.stopped {
+            return;
+        }
+    }
+}
+
+/// One connection's life. `Ok` when stopped; otherwise why it ended.
+fn serve(
+    conn: &Conn,
+    password: Option<&str>,
+    resolver: &Resolver,
+    last_reason: &mut Option<String>,
+) -> Result<(), String> {
+    let addr = address(&conn.key.host, conn.key.port, resolver)?;
+    let mut s = Session::open(
+        addr,
+        &conn.key.host,
+        password,
+        Instant::now() + session::HANDSHAKE_TIMEOUT,
+    )?;
+    let mut pending: HashMap<String, (Pending, Instant)> = HashMap::new();
+    for read in [Read::Scene, Read::Stream, Read::Record, Read::Studio] {
+        let id = s.send(read.request(), &Map::new())?;
+        pending.insert(id, (Pending::Read(read), Instant::now() + REQUEST_TIMEOUT));
+    }
+    let mut st = State {
+        connected: true,
+        ..State::default()
+    };
+    let mut up = false;
+    loop {
+        if conn.stopped() {
+            s.close();
+            return Ok(());
+        }
+        for out in conn.take_outbox() {
+            if pending.len() >= MAX_OUTSTANDING {
+                let _ = out.reply.send(Err("too many OBS requests waiting".into()));
+                continue;
+            }
+            let id = s.send(out.request, &out.data)?;
+            pending.insert(
+                id,
+                (Pending::Action(out.reply), Instant::now() + REQUEST_TIMEOUT),
+            );
+        }
+        let before = st.clone();
+        let mut read_preview = false;
+        match s.poll()? {
+            Incoming::Nothing => {}
+            Incoming::Event(kind, d) => read_preview = apply_event(&mut st, &kind, &d),
+            Incoming::Response(r) => match pending.remove(&r.id) {
+                Some((Pending::Read(read), _)) => {
+                    if let Ok(d) = &r.result {
+                        read_preview = read.apply(&mut st, d);
+                    }
+                }
+                Some((Pending::Action(reply), _)) => {
+                    let _ = reply.send(r.result.map(|_| ()));
+                }
+                None => {}
+            },
+        }
+        if read_preview {
+            let id = s.send(Read::Preview.request(), &Map::new())?;
+            pending.insert(
+                id,
+                (
+                    Pending::Read(Read::Preview),
+                    Instant::now() + REQUEST_TIMEOUT,
+                ),
+            );
+        }
+        if !up && !pending.values().any(|(p, _)| matches!(p, Pending::Read(_))) {
+            up = true;
+            if last_reason.take().is_some() {
+                log::info!("OBS at {}: connected", conn.key.label());
+            }
+            conn.set_up(&st);
+        } else if up && st != before {
+            conn.set_state(&st);
+        }
+        let now = Instant::now();
+        if pending.values().any(|(_, deadline)| now >= *deadline) {
+            for (p, _) in pending.into_values() {
+                if let Pending::Action(reply) = p {
+                    let _ = reply.send(Err(late()));
+                }
+            }
+            return Err("OBS stopped answering requests".into());
+        }
+    }
+}
+
+/// Start an `obs` source: check its params now (on the daemon thread: no lookups), report
+/// `connected: false` at once, then look the password up and join the shared connection on a
+/// helper thread. Dropping the handle leaves it (the last one out stops it).
+pub fn subscribe(
+    pool: &Arc<Pool>,
+    spec: &SourceSpec,
+    emit: Emit,
+    secrets: Arc<Secrets>,
+    resolver: Resolver,
+) -> Result<OnDrop, String> {
+    let target = Target::from_params(&spec.params, &spec.inputs)?;
+    emit(State::default().outcome());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let joined: Arc<Mutex<Option<(Key, u64)>>> = Arc::default();
+    {
+        let (pool, cancel, joined) = (pool.clone(), cancel.clone(), joined.clone());
+        thread::spawn(move || {
+            let password = match target.password(&secrets) {
+                Ok(p) => p,
+                Err(e) => {
+                    if !cancel.load(Ordering::SeqCst) {
+                        emit(LiveOutcome::Failed(format!("obs: {e}")));
+                    }
+                    return;
+                }
+            };
+            let key = Key::new(&target, password.as_deref());
+            let mut slot = joined.lock().unwrap();
+            if cancel.load(Ordering::SeqCst) {
+                return;
+            }
+            let id = pool.join(key.clone(), password, resolver, emit);
+            *slot = Some((key, id));
+        });
+    }
+    let pool = pool.clone();
+    Ok(OnDrop::new(move || {
+        cancel.store(true, Ordering::SeqCst);
+        if let Some((key, id)) = joined.lock().unwrap().take() {
+            pool.leave(&key, id);
+        }
+    }))
+}
+
+/// Send one action request (blocking: on a worker): on the shared connection for the target
+/// when there is one, else on a connection of its own, within [`REQUEST_TIMEOUT`] and
+/// `deadline`.
+pub fn send_action(
+    pool: &Pool,
+    target: &Target,
+    password: Option<&str>,
+    resolver: &Resolver,
+    request: &'static str,
+    data: &Map<String, Value>,
+    deadline: Instant,
+) -> Result<(), String> {
+    let deadline = deadline.min(Instant::now() + REQUEST_TIMEOUT);
+    let key = Key::new(target, password);
+    if let Some(r) = pool.request(&key, request, data, deadline) {
+        return r;
+    }
+    let addr = address(&target.host, target.port, resolver)?;
+    let mut s = Session::open(addr, &target.host, password, deadline)?;
+    let id = s.send(request, data)?;
+    loop {
+        if Instant::now() >= deadline {
+            return Err(late());
+        }
+        if let Incoming::Response(r) = s.poll()? {
+            if r.id == id {
+                s.close();
+                return r.result.map(|_| ());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params(v: Value) -> Map<String, Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    fn inputs(v: Value) -> BTreeMap<String, Value> {
+        v.as_object()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn targets_come_from_params_and_inputs() {
+        let t = Target::from_params(&params(json!({})), &BTreeMap::new()).unwrap();
+        assert_eq!(t, Target::default());
+        let t = Target::from_params(
+            &params(json!({"host": "{input.host}", "port": "{input.port}",
+                           "password": "{input.pw}"})),
+            &inputs(json!({"host": " Studio.Local ", "port": 4460, "pw": "secret:obs"})),
+        )
+        .unwrap();
+        assert_eq!(
+            t,
+            Target {
+                host: "studio.local".into(),
+                port: 4460,
+                password: Some("obs".into())
+            }
+        );
+        // An empty host or password input means the default host and no password.
+        let t = Target::from_params(
+            &params(json!({"host": "{input.host}", "password": "{input.pw}"})),
+            &inputs(json!({"host": "", "pw": ""})),
+        )
+        .unwrap();
+        assert_eq!(t, Target::default());
+        let bad = |p: Value, i: Value| Target::from_params(&params(p), &inputs(i)).unwrap_err();
+        assert!(bad(json!({"host": "{input.h}"}), json!({"h": "8.8.8.8"})).contains("network"));
+        assert!(bad(
+            json!({"host": "{input.h}"}),
+            json!({"h": "169.254.169.254"})
+        )
+        .contains("metadata"));
+        assert!(bad(json!({"host": "{input.h}"}), json!({"h": "secret:x"})).contains("secret"));
+        assert_eq!(
+            bad(json!({"port": "{input.p}"}), json!({"p": "0"})),
+            PORT_RANGE
+        );
+        assert_eq!(
+            bad(json!({"port": "{input.p}"}), json!({"p": "70000"})),
+            PORT_RANGE
+        );
+        let e = bad(json!({"password": "{input.pw}"}), json!({"pw": "hunter2"}));
+        assert!(e.contains("keyring"), "{e}");
+        assert!(!e.contains("hunter2"), "{e}");
+    }
+
+    #[test]
+    fn params_are_validated() {
+        let ok = |v: Value| validate_params(&params(v));
+        assert!(ok(json!({})).is_ok());
+        assert!(ok(json!({"host": "192.168.1.9", "port": 4455, "password": "{input.pw}"})).is_ok());
+        assert!(ok(json!({"host": "{input.host}", "port": "{input.port}"})).is_ok());
+        assert_eq!(
+            ok(json!({"hots": "x"})).unwrap_err(),
+            "obs: unknown param 'hots' (use host, port, password)"
+        );
+        assert!(ok(json!({"host": "obs.example.com"}))
+            .unwrap_err()
+            .starts_with("obs 'host' 'obs.example.com' must be on your network"));
+        assert_eq!(
+            ok(json!({"host": "{state.h}"})).unwrap_err(),
+            "obs 'host' may only use {input.…} values"
+        );
+        assert_eq!(ok(json!({"port": 0})).unwrap_err(), PORT_RANGE);
+        assert_eq!(ok(json!({"port": "x"})).unwrap_err(), PORT_RANGE);
+        assert_eq!(ok(json!({"port": true})).unwrap_err(), PORT_RANGE);
+        assert_eq!(
+            ok(json!({"password": "hunter2"})).unwrap_err(),
+            PASSWORD_FORM
+        );
+        assert_eq!(
+            ok(json!({"password": "x{input.pw}"})).unwrap_err(),
+            PASSWORD_FORM
+        );
+    }
+
+    #[test]
+    fn keys_hash_the_password() {
+        let t = Target::default();
+        let a = Key::new(&t, Some("one"));
+        assert_ne!(a, Key::new(&t, Some("two")));
+        assert_ne!(a, Key::new(&t, None));
+        assert_eq!(a, Key::new(&t, Some("one")));
+        assert!(!format!("{a:?}").contains("\"one\""));
+    }
+
+    #[test]
+    fn events_and_reads_update_the_state() {
+        let mut st = State {
+            connected: true,
+            ..State::default()
+        };
+        let d = |v: Value| v.as_object().unwrap().clone();
+        assert!(!Read::Scene.apply(&mut st, &d(json!({"currentProgramSceneName": "Intro"}))));
+        assert_eq!(st.scene, "Intro");
+        assert!(Read::Studio.apply(&mut st, &d(json!({"studioModeEnabled": true}))));
+        Read::Preview.apply(&mut st, &d(json!({"sceneName": "Next"})));
+        assert_eq!(st.preview, "Next");
+        apply_event(
+            &mut st,
+            "StreamStateChanged",
+            &d(json!({"outputActive": true, "outputState": "OBS_WEBSOCKET_OUTPUT_STARTED"})),
+        );
+        assert!(st.streaming);
+        apply_event(
+            &mut st,
+            "RecordStateChanged",
+            &d(json!({"outputActive": true})),
+        );
+        assert!(st.recording);
+        apply_event(
+            &mut st,
+            "CurrentProgramSceneChanged",
+            &d(json!({"sceneName": "Live"})),
+        );
+        assert_eq!(st.scene, "Live");
+        assert!(!apply_event(
+            &mut st,
+            "StudioModeStateChanged",
+            &d(json!({"studioModeEnabled": false}))
+        ));
+        assert_eq!(st.preview, "");
+        apply_event(&mut st, "SomethingElse", &d(json!({"sceneName": "x"})));
+        assert_eq!(
+            st.to_json(),
+            json!({"connected": true, "scene": "Live", "streaming": true, "recording": true,
+                   "studio": false, "preview": ""})
+        );
+        let long = "é".repeat(200);
+        apply_event(
+            &mut st,
+            "CurrentProgramSceneChanged",
+            &d(json!({"sceneName": long})),
+        );
+        assert!(st.scene.len() <= MAX_NAME && st.scene.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn addresses_pin_local_names() {
+        let r = Resolver::table(
+            [
+                (
+                    "obs.local".to_string(),
+                    vec!["192.168.1.9".parse().unwrap()],
+                ),
+                ("evil.local".to_string(), vec!["8.8.8.8".parse().unwrap()]),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        assert_eq!(
+            address("localhost", 4455, &r).unwrap(),
+            "127.0.0.1:4455".parse().unwrap()
+        );
+        assert_eq!(
+            address("obs.local", 1, &r).unwrap(),
+            "192.168.1.9:1".parse().unwrap()
+        );
+        assert!(address("evil.local", 1, &r)
+            .unwrap_err()
+            .contains("outside your network"));
+    }
+}

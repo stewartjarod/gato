@@ -165,7 +165,7 @@ fn supervise(
     fold: &mut dyn Fold,
     shared: &Shared,
 ) {
-    let mut backoff = BACKOFF_MIN;
+    let mut backoff = Backoff::new();
     loop {
         let started = Instant::now();
         if let Some(failure) = run_once(make, framing, fold, shared) {
@@ -174,32 +174,52 @@ fn supervise(
             }
             shared.push(StreamEvent::Failed(failure));
         }
-        if started.elapsed() >= HEALTHY_AFTER {
-            backoff = BACKOFF_MIN;
-        }
+        let wait = backoff.after(started.elapsed());
         let st = shared.state.lock().unwrap();
         let (st, _) = shared
             .wake
-            .wait_timeout_while(st, backoff, |s| !s.stopped)
+            .wait_timeout_while(st, wait, |s| !s.stopped)
             .unwrap();
         if st.stopped {
             return;
         }
-        backoff = (backoff * 2).min(BACKOFF_MAX);
+    }
+}
+
+/// The wait before a restart: 1 s doubling to 5 min, back to 1 s after a run that lasted
+/// [`HEALTHY_AFTER`]. Shared by streams and OBS connections.
+#[derive(Debug)]
+pub(crate) struct Backoff {
+    next: Duration,
+}
+
+impl Backoff {
+    pub(crate) fn new() -> Backoff {
+        Backoff { next: BACKOFF_MIN }
+    }
+
+    /// How long to wait after a run that lasted `ran`.
+    pub(crate) fn after(&mut self, ran: Duration) -> Duration {
+        if ran >= HEALTHY_AFTER {
+            self.next = BACKOFF_MIN;
+        }
+        let wait = self.next;
+        self.next = (self.next * 2).min(BACKOFF_MAX);
+        wait
     }
 }
 
 /// Counts items per second; trips after [`FLOOD_SECS`] whole seconds in a row over
 /// [`FLOOD_LINES_PER_SEC`]. Coalescing keeps the daemon safe from bursts; this only guards the
 /// reader's CPU against a child that never stops printing.
-struct FloodGuard {
+pub(crate) struct FloodGuard {
     second: Instant,
     lines: u32,
     hot_secs: u32,
 }
 
 impl FloodGuard {
-    fn new() -> FloodGuard {
+    pub(crate) fn new() -> FloodGuard {
         FloodGuard {
             second: Instant::now(),
             lines: 0,
@@ -208,7 +228,7 @@ impl FloodGuard {
     }
 
     /// Count one item; true when the child is flooding.
-    fn line(&mut self) -> bool {
+    pub(crate) fn line(&mut self) -> bool {
         if self.second.elapsed() >= Duration::from_secs(1) {
             let whole = self.second.elapsed().as_secs() == 1;
             self.hot_secs = if whole && self.lines > FLOOD_LINES_PER_SEC {
@@ -396,6 +416,16 @@ fn next_array(reader: &mut impl BufRead, cap: usize) -> Result<Option<String>, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backoff_doubles_to_five_minutes_and_resets_after_a_healthy_run() {
+        let mut b = Backoff::new();
+        let short = Duration::from_secs(2);
+        let waits: Vec<u64> = (0..11).map(|_| b.after(short).as_secs()).collect();
+        assert_eq!(waits, [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300]);
+        assert_eq!(b.after(HEALTHY_AFTER), Duration::from_secs(1));
+        assert_eq!(b.after(short), Duration::from_secs(2));
+    }
 
     #[test]
     fn json_arrays_are_cut_by_depth() {

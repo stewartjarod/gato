@@ -1,0 +1,434 @@
+{
+  "about": "obs action verdicts for deck.json (deck/src/config.rs Action parsing + check_action; DeckModel.js actionError) and obs state param verdicts for block.json (deck/src/obs/mod.rs validate_params; DeckModel.js obsParamsError): expect null passes, otherwise the exact error",
+  "actions": [
+    {
+      "action": {
+        "type": "obs",
+        "request": "ToggleRecord"
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "ToggleStream",
+        "data": {}
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "StartStream",
+        "data": null
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "SetCurrentProgramScene",
+        "data": {
+          "sceneName": "Live"
+        }
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "SetCurrentProgramScene",
+        "data": {
+          "sceneName": "{input.scene}"
+        }
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "ToggleInputMute",
+        "data": {
+          "inputName": "Mic/Aux"
+        }
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "SetStudioModeEnabled",
+        "data": {
+          "studioModeEnabled": true
+        }
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "SetStudioModeEnabled",
+        "data": {
+          "studioModeEnabled": "{input.on}"
+        }
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "obs",
+            "request": "StartRecord"
+          },
+          {
+            "type": "wait",
+            "ms": 100
+          },
+          {
+            "type": "obs",
+            "request": "StopRecord"
+          }
+        ]
+      },
+      "v2": true,
+      "expect": null
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "ToggleRecord"
+      },
+      "v2": false,
+      "expect": "obs action needs version 2"
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "ToggleRecord",
+        "host": "x"
+      },
+      "v2": true,
+      "expect": "obs: unknown key 'host'"
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "Shutdown"
+      },
+      "v2": true,
+      "expect": "obs 'request' must be one of SetCurrentProgramScene, ToggleStream, ToggleRecord, StartStream, StopStream, StartRecord, StopRecord, ToggleInputMute, SetStudioModeEnabled"
+    },
+    {
+      "action": {
+        "type": "obs"
+      },
+      "v2": true,
+      "expect": "obs 'request' must be one of SetCurrentProgramScene, ToggleStream, ToggleRecord, StartStream, StopStream, StartRecord, StopRecord, ToggleInputMute, SetStudioModeEnabled"
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "toggleRecord"
+      },
+      "v2": true,
+      "expect": "obs 'request' must be one of SetCurrentProgramScene, ToggleStream, ToggleRecord, StartStream, StopStream, StartRecord, StopRecord, ToggleInputMute, SetStudioModeEnabled"
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "ToggleRecord",
+        "data": [
+          1
+        ]
+      },
+      "v2": true,
+      "expect": "obs 'data' must be an object"
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "ToggleRecord",
+        "data": {
+          "x": 1
+        }
+      },
+      "v2": true,
+      "expect": "obs ToggleRecord: unknown 'data.x'"
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "SetCurrentProgramScene"
+      },
+      "v2": true,
+      "expect": "obs SetCurrentProgramScene needs 'data.sceneName'"
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "SetCurrentProgramScene",
+        "data": {
+          "scene": "Live"
+        }
+      },
+      "v2": true,
+      "expect": "obs SetCurrentProgramScene: unknown 'data.scene'"
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "SetCurrentProgramScene",
+        "data": {
+          "sceneName": ""
+        }
+      },
+      "v2": true,
+      "expect": "obs 'data.sceneName' must be non-empty text"
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "SetCurrentProgramScene",
+        "data": {
+          "sceneName": 5
+        }
+      },
+      "v2": true,
+      "expect": "obs 'data.sceneName' must be non-empty text"
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "SetCurrentProgramScene",
+        "data": {
+          "sceneName": "{state.scene}"
+        }
+      },
+      "v2": true,
+      "expect": "obs 'data.sceneName' may only use {input.…} values"
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "SetCurrentProgramScene",
+        "data": {
+          "sceneName": "{input.scene"
+        }
+      },
+      "v2": true,
+      "expect": "obs 'data.sceneName': unterminated '{' at position 0"
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "SetCurrentProgramScene",
+        "data": {
+          "sceneName": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      "v2": true,
+      "expect": "obs 'data.sceneName' is longer than 256 bytes"
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "SetStudioModeEnabled",
+        "data": {
+          "studioModeEnabled": "yes"
+        }
+      },
+      "v2": true,
+      "expect": "obs 'data.studioModeEnabled' must be true, false or an {input.…} value"
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "SetStudioModeEnabled",
+        "data": {
+          "studioModeEnabled": 1
+        }
+      },
+      "v2": true,
+      "expect": "obs 'data.studioModeEnabled' must be true, false or an {input.…} value"
+    },
+    {
+      "action": {
+        "type": "obs",
+        "request": "SetStudioModeEnabled",
+        "data": {
+          "studioModeEnabled": "{state.on}"
+        }
+      },
+      "v2": true,
+      "expect": "obs 'data.studioModeEnabled' may only use {input.…} values"
+    },
+    {
+      "action": {
+        "type": "toggle",
+        "if": "state.recording",
+        "then": {
+          "type": "obs",
+          "request": "StopRecord"
+        },
+        "else": {
+          "type": "obs",
+          "request": "StartRecord"
+        }
+      },
+      "v2": true,
+      "expect": null
+    }
+  ],
+  "params": [
+    {
+      "params": {},
+      "expect": null
+    },
+    {
+      "params": {
+        "host": "192.168.1.9",
+        "port": 4455,
+        "password": "{input.password}"
+      },
+      "expect": null
+    },
+    {
+      "params": {
+        "host": "{input.host}",
+        "port": "{input.port}"
+      },
+      "expect": null
+    },
+    {
+      "params": {
+        "host": "studio.local",
+        "port": "4460"
+      },
+      "expect": null
+    },
+    {
+      "params": {
+        "host": "localhost"
+      },
+      "expect": null
+    },
+    {
+      "params": {
+        "hots": "x"
+      },
+      "expect": "obs: unknown param 'hots' (use host, port, password)"
+    },
+    {
+      "params": {
+        "host": "obs.example.com"
+      },
+      "expect": "obs 'host' 'obs.example.com' must be on your network: localhost, a private IPv4 address (10.x, 172.16-31.x, 192.168.x, 169.254.x, 127.x) or a .local name"
+    },
+    {
+      "params": {
+        "host": "8.8.8.8"
+      },
+      "expect": "obs 'host' '8.8.8.8' must be on your network: localhost, a private IPv4 address (10.x, 172.16-31.x, 192.168.x, 169.254.x, 127.x) or a .local name"
+    },
+    {
+      "params": {
+        "host": "169.254.169.254"
+      },
+      "expect": "obs 'host' '169.254.169.254' is the cloud metadata address, which is never allowed"
+    },
+    {
+      "params": {
+        "host": "127.0.0.1:4455"
+      },
+      "expect": "obs 'host' '127.0.0.1:4455' must be a bare host: no port, no IPv6 address (the URL carries the port)"
+    },
+    {
+      "params": {
+        "host": ""
+      },
+      "expect": "obs 'host' is empty"
+    },
+    {
+      "params": {
+        "host": 5
+      },
+      "expect": "obs: 'host' must be text"
+    },
+    {
+      "params": {
+        "host": "{state.host}"
+      },
+      "expect": "obs 'host' may only use {input.…} values"
+    },
+    {
+      "params": {
+        "port": 0
+      },
+      "expect": "obs 'port' must be a whole number from 1 to 65535"
+    },
+    {
+      "params": {
+        "port": 65536
+      },
+      "expect": "obs 'port' must be a whole number from 1 to 65535"
+    },
+    {
+      "params": {
+        "port": "x"
+      },
+      "expect": "obs 'port' must be a whole number from 1 to 65535"
+    },
+    {
+      "params": {
+        "port": 4455.5
+      },
+      "expect": "obs 'port' must be a whole number from 1 to 65535"
+    },
+    {
+      "params": {
+        "port": true
+      },
+      "expect": "obs 'port' must be a whole number from 1 to 65535"
+    },
+    {
+      "params": {
+        "port": "{state.port}"
+      },
+      "expect": "obs 'port' may only use {input.…} values"
+    },
+    {
+      "params": {
+        "password": "hunter2"
+      },
+      "expect": "obs 'password' must be {input.<name>}, an input set to secret:<name>"
+    },
+    {
+      "params": {
+        "password": "secret:obs"
+      },
+      "expect": "obs 'password' must be {input.<name>}, an input set to secret:<name>"
+    },
+    {
+      "params": {
+        "password": "x{input.pw}"
+      },
+      "expect": "obs 'password' must be {input.<name>}, an input set to secret:<name>"
+    },
+    {
+      "params": {
+        "password": 1
+      },
+      "expect": "obs 'password' must be {input.<name>}, an input set to secret:<name>"
+    }
+  ]
+}
