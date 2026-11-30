@@ -25,6 +25,10 @@
     "value": {
       "when": [
         {
+          "if": "state.value == null",
+          "then": "–"
+        },
+        {
           "if": "input.show == 'camera.inUse' and state.value",
           "then": "In use"
         },
@@ -41,6 +45,10 @@
     },
     "color": {
       "when": [
+        {
+          "if": "state.value == null",
+          "then": "muted"
+        },
         {
           "if": "input.show == 'camera.inUse' and state.value",
           "then": "urgent"

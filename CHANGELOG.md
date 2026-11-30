@@ -25,6 +25,9 @@ All notable changes to this plugin are listed here. The format follows
 ### Changed
 - **registry:** `timer` keeps one clock per key (keyed by `GATO_CONTROL`; a manual `id` still wins and lets keys share one clock) and keeps running from any page of a connected deck as a background source, so it notifies when it reaches zero even while another page is shown; two keys on one `id` notify only once
 
+### Fixed
+- **registry:** `camera-switch`, `lights-dial` and the `lights` toggle key show a muted "–" until Gato has pushed their state (and in `gato render` without `--state`), instead of "On", "Idle" or a bare "%"
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

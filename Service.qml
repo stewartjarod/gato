@@ -21,7 +21,7 @@ Item {
     path: Quickshell.env("HOME") + "/.local/state/gato/state.json"
     defaults: ({ lastTab: "overview" })
   }
-  readonly property string lastTab: Model.tabKey(sessionStore.data.lastTab) || "overview"
+  readonly property string lastTab: Model.tabKey(sessionStore.doc.lastTab) || "overview"
 
   // ---- state for the Omarchy menu's ✓ marks (menu-entry.sh rows grep this file; runtime dir, gone at logout)
   readonly property string menuState: Model.menuState({

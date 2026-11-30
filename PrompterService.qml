@@ -57,8 +57,8 @@ Item {
   readonly property bool screenOff: Model.isScreenOff(monitors)
   readonly property var sources: Model.sourceCandidates(monitors)
   readonly property string fingerprint: Model.setupFingerprint(monitors)
-  readonly property var globals: Model.sanitizeGlobal(store.data.global)
-  readonly property var profile: Model.profileFor(store.data.profiles, activeFingerprint)
+  readonly property var globals: Model.sanitizeGlobal(store.doc.global)
+  readonly property var profile: Model.profileFor(store.doc.profiles, activeFingerprint)
   readonly property int scrollSpeed: globals.scrollSpeed
   readonly property real fontScale: globals.fontScale
   readonly property real eyelinePosition: globals.eyelinePosition

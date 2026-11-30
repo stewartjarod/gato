@@ -189,9 +189,9 @@ GatoStore {
   write replaces the file. No write runs before the first load, and none produces a file over `maxBytes`.
 - `path` must be built with `Quickshell.env("HOME")`. Never type a home path, serial or host name in a committed file.
 - Config lives in `~/.config/omarchy/gato/` (user settings). Session memory lives in `~/.local/state/gato/`.
-- `loaded` turns true after the first read (missing file counts). Do not read `data` before it.
+- `loaded` turns true after the first read (missing file counts). Do not read `doc` (the parsed document) before it.
 - Opt-in, for a file that something else writes too (only deck.json: `gato` and hand edits). Other stores leave both off.
-  - `watch: true` reloads `data` when the file changes on disk and no write is pending.
+  - `watch: true` reloads `doc` when the file changes on disk and no write is pending.
   - `casWrites: true` loads data and its hash (`lastHash`, sha256 via `sha256sum`) from one read of the file; a broken or
     empty file after the first load keeps the last good data and hash, so a write over it is refused. Writes run under
     `flock` on `lockPath` (default `<path>.lock`, the lock `gato` takes). They rename only while the file still has

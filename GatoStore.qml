@@ -10,7 +10,7 @@ import "GatoModel.js" as GatoModel
 //   - Writes are debounced (400 ms), go to a temp file and are renamed over the target. The text reaches the
 //     writer on stdin with its byte count on argv (GatoModel.STORE_WRITE_SCRIPT); a short read writes nothing.
 //   - The path must be absolute and built from Quickshell.env("HOME"); never type a home path.
-//   - `loaded` is true once the file was read or found missing. Read `data` only after that;
+//   - `loaded` is true once the file was read or found missing. Read `doc` (the parsed document) only after that;
 //     before it, `get()` returns the fallback. No write runs before that.
 //   - Every load is one bounded read by a small step (GatoModel.storeSnapshotScript): a file that is not regular
 //     (a FIFO is never opened) or over `maxBytes` (1 MiB; the deck store sets 4 MiB) is refused and reads as
@@ -19,9 +19,9 @@ import "GatoModel.js" as GatoModel
 //
 // Opt-in, used only by the deck store (deck.json is also written by `gato` and by hand); every other store
 // leaves both off and behaves as above:
-//   - `watch`: reload `data` when the file changes on disk, unless a write is pending (then the
+//   - `watch`: reload `doc` when the file changes on disk, unless a write is pending (then the
 //     compare-and-swap below finds the change).
-//   - `casWrites`: data and its hash (sha256; QML never hashes) come from that one read of the file;
+//   - `casWrites`: `doc` and its hash (sha256; QML never hashes) come from that one read of the file;
 //     a broken or empty file after the first load keeps the last good data and hash. So does a refused file
 //     (not regular, or over `maxBytes`). A write runs
 //     under flock on `lockPath` (the lock `gato` takes) and renames only when the file still has the hash
@@ -35,7 +35,7 @@ Item {
   property int debounceMs: 400
 
   property bool loaded: false
-  property var data: ({})
+  property var doc: ({})
 
   property bool watch: false
   property bool casWrites: false
@@ -65,16 +65,16 @@ Item {
   property var _good: ({})       // casWrites: data as last loaded from a valid file
 
   function get(key, fallback) {
-    var v = root.data[key]
+    var v = root.doc[key]
     return v === undefined ? fallback : v
   }
 
   // Store a JSON-serialisable value. No write when the value is unchanged.
   function set(key, value) {
-    if (JSON.stringify(root.data[key]) === JSON.stringify(value)) return
-    var next = Object.assign({}, root.data)
+    if (JSON.stringify(root.doc[key]) === JSON.stringify(value)) return
+    var next = Object.assign({}, root.doc)
     next[key] = value
-    root.data = next
+    root.doc = next
     if (!root.loaded) {
       var early = Object.assign({}, root._early)
       early[key] = value
@@ -109,9 +109,9 @@ Item {
         return
       }
       root._flushHash = root.lastHash
-      root._flushData = root.data
+      root._flushData = root.doc
       // Serialised once: the same text gives the byte count on argv and goes to stdin when the writer starts.
-      var w = GatoModel.storeWireText(JSON.stringify(root.data, null, 2) + "\n")
+      var w = GatoModel.storeWireText(JSON.stringify(root.doc, null, 2) + "\n")
       if (w.bytes > Math.min(root.maxBytes, GatoModel.STORE_MAX_BYTES)) {
         root._refuseTooLarge()
         return
@@ -125,7 +125,7 @@ Item {
       return
     }
     // The document goes on stdin, never argv (world-readable in /proc, and capped at 128 KiB per argument).
-    var w = GatoModel.storeWireText(JSON.stringify(root.data, null, 2) + "\n")
+    var w = GatoModel.storeWireText(JSON.stringify(root.doc, null, 2) + "\n")
     if (w.bytes > Math.min(root.maxBytes, GatoModel.STORE_MAX_BYTES)) {
       root._refuseTooLarge()
       return
@@ -175,7 +175,7 @@ Item {
     var invalid = plan.action === "fail" || plan.invalid
     if (root.watch && root.loaded && (root._pending || invalid)) return
     var merged = root._merge(parsed)
-    if (!root.watch || JSON.stringify(merged) !== JSON.stringify(root.data)) root.data = merged
+    if (!root.watch || JSON.stringify(merged) !== JSON.stringify(root.doc)) root.doc = merged
     root.loaded = true
     root._early = ({})
     if (root._pending) saveTimer.restart()
@@ -204,14 +204,14 @@ Item {
     if (root.loaded && (root._pending || plan.action === "keep")) {
       if (plan.action === "keep") console.warn("gato: " + root.path + " " + why + "; keeping the last good copy")
       // A dropped change (conflict) must not linger on screen: show the last good copy again.
-      if (!root._pending && JSON.stringify(root._good) !== JSON.stringify(root.data)) root.data = root._good
+      if (!root._pending && JSON.stringify(root._good) !== JSON.stringify(root.doc)) root.doc = root._good
       root.hashKnown = true
       if (root._pending) saveTimer.restart()
       return
     }
     if (plan.hash === null) console.warn("gato: " + root.path + " " + why + ", using defaults; not writing over it")
     var merged = root._merge(plan.parsed)
-    if (JSON.stringify(merged) !== JSON.stringify(root.data)) root.data = merged
+    if (JSON.stringify(merged) !== JSON.stringify(root.doc)) root.doc = merged
     root._good = merged
     root.loaded = true
     root._early = ({})

@@ -55,9 +55,9 @@ Item {
     if (!plan.migrate) return
     var legacy = null
     try { legacy = JSON.parse(root._legacyText || "null") } catch (e) { console.warn("gato: webcam.json is not valid JSON, not imported") }
-    var merged = Model.importLegacy(legacy, cameraStore.data)
+    var merged = Model.importLegacy(legacy, cameraStore.doc)
     for (var id in merged)
-      if (!Model.has(cameraStore.data, id)) cameraStore.set(id, merged[id])
+      if (!Model.has(cameraStore.doc, id)) cameraStore.set(id, merged[id])
     root.session.set("camera.migrated", true)
   }
 
@@ -90,7 +90,7 @@ Item {
   readonly property var camera: Model.pickCamera(root._cameras, root.selectedId)
   readonly property bool present: camera !== null
   readonly property var offInfo: {
-    var list = Model.offEntries(cameraStore.data)
+    var list = Model.offEntries(cameraStore.doc)
     return list.length > 0 ? list[0] : null
   }
   readonly property bool off: !present && offInfo !== null
@@ -195,7 +195,7 @@ Item {
       root.lastSeenMs = Date.now()
       root.usb2 = false
       // A camera marked off that is back anyway (the kernel authorizes everything at boot) is simply on.
-      var stale = Model.offPresent(cameraStore.data, ids)
+      var stale = Model.offPresent(cameraStore.doc, ids)
       for (var s = 0; s < stale.length; s++)
         cameraStore.set(stale[s], Model.withoutOff(cameraStore.get(stale[s], {})))
     } else if (!usb2Proc.running) {
