@@ -91,7 +91,7 @@
     "value": {
       "when": [
         {
-          "if": "state.value == null",
+          "if": "input.action == 'toggle' and state.value == null",
           "then": "–"
         }
       ]

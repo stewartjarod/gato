@@ -160,7 +160,12 @@ fn dial_and_camera_blocks_wire_their_inputs() {
 // ---- absent state: before the shell pushes a key (or offline, `gato render` without --state) the block
 // draws neutral ("–", muted), never a reading it does not have ("On", "Idle", "%").
 
-fn face(name: &str, kind: &str, with: &[(&str, &str)], state: Value) -> gato_deck::render::LiveReport {
+fn face(
+    name: &str,
+    kind: &str,
+    with: &[(&str, &str)],
+    state: Value,
+) -> gato_deck::render::LiveReport {
     use gato_deck::block::BlockStore;
     use gato_deck::config::{DialCfg, KeyCfg};
     use gato_deck::resolve::{resolve_dial, resolve_key};
@@ -198,15 +203,34 @@ fn camera_switch_is_neutral_until_the_camera_state_arrives() {
         let r = face("camera-switch", "key", &[("show", show)], json!({}));
         assert_eq!(r.value.as_deref(), Some("–"), "{show}");
         assert_eq!(r.color.as_deref(), Some("muted"), "{show}");
-        let r = face("camera-switch", "key", &[("show", show)], json!({"value": null}));
+        let r = face(
+            "camera-switch",
+            "key",
+            &[("show", show)],
+            json!({"value": null}),
+        );
         assert_eq!(r.value.as_deref(), Some("–"), "{show} null");
     }
-    let off = |v: Value| face("camera-switch", "key", &[("show", "camera.off")], json!({ "value": v }));
+    let off = |v: Value| {
+        face(
+            "camera-switch",
+            "key",
+            &[("show", "camera.off")],
+            json!({ "value": v }),
+        )
+    };
     assert_eq!(off(json!(false)).value.as_deref(), Some("On"));
     assert_eq!(off(json!(false)).color.as_deref(), Some("accent"));
     assert_eq!(off(json!(true)).value.as_deref(), Some("Off"));
     assert_eq!(off(json!(true)).color.as_deref(), Some("muted"));
-    let busy = |v: Value| face("camera-switch", "key", &[("show", "camera.inUse")], json!({ "value": v }));
+    let busy = |v: Value| {
+        face(
+            "camera-switch",
+            "key",
+            &[("show", "camera.inUse")],
+            json!({ "value": v }),
+        )
+    };
     assert_eq!(busy(json!(false)).value.as_deref(), Some("Idle"));
     assert_eq!(busy(json!(true)).value.as_deref(), Some("In use"));
     assert_eq!(busy(json!(true)).color.as_deref(), Some("urgent"));
@@ -228,22 +252,54 @@ fn lights_dial_is_neutral_until_the_brightness_arrives() {
 }
 
 #[test]
-fn lights_key_is_neutral_until_the_light_state_arrives() {
+fn lights_toggle_key_is_neutral_until_the_light_state_arrives() {
     use serde_json::json;
-    for action in ["toggle", "on", "off", "brighter", "dimmer", "warmer", "cooler"] {
+    // Only the toggle key shows state (lit or unlit glyph); an absent state must not read as "off".
+    let r = face("lights", "key", &[("action", "toggle")], json!({}));
+    assert_eq!(r.value.as_deref(), Some("–"));
+    assert_eq!(r.color.as_deref(), Some("muted"));
+    // A fixed action keeps its action glyph with no state: state only colours it.
+    for (action, glyph) in [
+        ("on", "glyph:󰛨"),
+        ("off", "glyph:󰛩"),
+        ("brighter", "glyph:󰃠"),
+        ("dimmer", "glyph:󰃞"),
+        ("warmer", "glyph:󰖙"),
+        ("cooler", "glyph:󰜗"),
+    ] {
         let r = face("lights", "key", &[("action", action)], json!({}));
-        assert_eq!(r.value.as_deref(), Some("–"), "{action}");
+        assert_eq!(r.value, None, "{action}");
+        assert_eq!(r.icon.as_deref(), Some(glyph), "{action}");
         assert_eq!(r.color.as_deref(), Some("muted"), "{action}");
-        // A known state shows no value line: the icon and the colour carry it.
+    }
+    // A known state shows no value line: the icon and the colour carry it.
+    for action in [
+        "toggle", "on", "off", "brighter", "dimmer", "warmer", "cooler",
+    ] {
         for v in [json!(true), json!(false)] {
-            let r = face("lights", "key", &[("action", action)], json!({ "value": v.clone() }));
+            let r = face(
+                "lights",
+                "key",
+                &[("action", action)],
+                json!({ "value": v.clone() }),
+            );
             assert_eq!(r.value, None, "{action} {v}");
         }
     }
-    let r = face("lights", "key", &[("action", "toggle")], json!({"value": true}));
+    let r = face(
+        "lights",
+        "key",
+        &[("action", "toggle")],
+        json!({"value": true}),
+    );
     assert_eq!(r.color.as_deref(), Some("accent"));
     assert_eq!(r.icon.as_deref(), Some("glyph:󰛨"));
-    let r = face("lights", "key", &[("action", "toggle")], json!({"value": false}));
+    let r = face(
+        "lights",
+        "key",
+        &[("action", "toggle")],
+        json!({"value": false}),
+    );
     assert_eq!(r.color.as_deref(), Some("muted"));
     assert_eq!(r.icon.as_deref(), Some("glyph:󰛩"));
 }

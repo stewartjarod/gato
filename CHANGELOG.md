@@ -7,7 +7,7 @@ All notable changes to this plugin are listed here. The format follows
 ## [Unreleased]
 
 ### Fixed
-- **registry:** `camera-switch`, `lights` and `lights-dial` show a muted "–" until Gato has pushed their state (and in `gato render` without `--state`), instead of "On", "Idle" or a bare "%"
+- **registry:** `camera-switch`, `lights-dial` and the `lights` toggle key show a muted "–" until Gato has pushed their state (and in `gato render` without `--state`), instead of "On", "Idle" or a bare "%"
 
 ## [0.3.0] - 2026-11-30
 
