@@ -532,6 +532,8 @@ pub enum Step {
 /// remaining steps are skipped. Page steps are handed to `nav`.
 pub fn run_steps(steps: Vec<Step>, cap: Duration, secrets: &Secrets, nav: impl Fn(Nav)) {
     let deadline = Instant::now() + cap;
+    // Whether a window step failed so far: only the last one reports, for all of them.
+    let mut window_failed = false;
     for step in steps {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -544,7 +546,7 @@ pub fn run_steps(steps: Vec<Step>, cap: Duration, secrets: &Secrets, nav: impl F
             Step::Run(mut cmd) => run_step(&mut cmd, left),
             Step::Http(step) => run_http(*step, deadline, secrets, &nav),
             Step::Obs(step) => run_obs(*step, deadline, secrets, &nav),
-            Step::WindowKey(step) => run_window_key(*step, deadline, &nav),
+            Step::WindowKey(step) => run_window_key(*step, deadline, &mut window_failed, &nav),
             Step::Act(plan) => match plan.command(secrets) {
                 Ok(mut cmd) => {
                     // Secret lookups may have used up the rest of the cap.
@@ -610,16 +612,17 @@ fn run_obs(step: ObsStep, deadline: Instant, secrets: &Secrets, nav: &impl Fn(Na
 }
 
 /// Send a hotkey to a window and report a failure: a log line with the class and the reason
-/// (never the window's title), then [`Nav::RequestDone`] if the step reports.
-fn run_window_key(step: WindowKeyStep, deadline: Instant, nav: &impl Fn(Nav)) {
-    let result = send_to_window(&step, deadline);
-    if let Err(e) = &result {
+/// (never the window's title), then [`Nav::RequestDone`] if the step reports. `failed` is shared
+/// by the action's window steps, so a report also covers an earlier step that failed.
+fn run_window_key(step: WindowKeyStep, deadline: Instant, failed: &mut bool, nav: &impl Fn(Nav)) {
+    if let Err(e) = send_to_window(&step, deadline) {
         log::warn!("hotkey to window '{}' not sent: {e}", step.class);
+        *failed = true;
     }
     if step.report {
         nav(Nav::RequestDone {
             control: step.control,
-            failed: result.is_err(),
+            failed: *failed,
         });
     }
 }
@@ -1062,6 +1065,36 @@ mod tests {
             1,
         ));
         assert!(matches!(done[..], [Nav::RequestDone { failed: true, .. }]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Only the last window step of an action reports, but an earlier one that failed still makes
+    /// the report a failure (the key shows its error face).
+    #[test]
+    fn an_earlier_failed_window_step_makes_the_reported_end_a_failure() {
+        let dir = crate::testutil::unit_tmp("winkey2");
+        let clients = r#"[{"address": "0x7e2", "class": "discord", "focusHistoryID": 0}]"#;
+        let path = stub_hyprctl(&dir, clients);
+        let step = |class: &str, report: bool| {
+            let Step::WindowKey(mut s) = window_step(path.clone(), "F5", class, 1) else {
+                unreachable!()
+            };
+            s.report = report;
+            Step::WindowKey(s)
+        };
+        let got = std::sync::Mutex::new(Vec::new());
+        run_steps(
+            vec![step("zoom", false), step("discord", true)],
+            ACTION_TIMEOUT,
+            &Secrets::on_path(""),
+            |n| got.lock().unwrap().push(n),
+        );
+        assert!(matches!(
+            got.into_inner().unwrap()[..],
+            [Nav::RequestDone { failed: true, .. }]
+        ));
+        // The second step was still sent (key down and key up).
+        assert_eq!(calls(&dir).len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
