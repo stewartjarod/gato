@@ -1011,6 +1011,18 @@ test("http actions: same verdicts as the daemon (tests/fixtures/deck-v2/http-act
   assert.equal(D.actionError(post(["a".repeat(64 * 1024 - 2)]), true), "http 'body' is over 64 KiB")
 })
 
+test("obs actions and state params: same verdicts as the daemon (tests/fixtures/deck-v2/obs-cases.json)", () => {
+  const table = readJson(path.join(V2, "obs-cases.json"))
+  for (const c of table.actions) assert.equal(D.actionError(c.action, c.v2), c.expect, JSON.stringify(c.action))
+  for (const c of table.params) assert.equal(D.obsParamsError(c.params), c.expect, JSON.stringify(c.params))
+  assert.ok(D.ACTION_TYPES_V2.includes("obs"))
+  // A block.json with a bad obs state is a block error with the daemon's prefix.
+  const block = (state) => JSON.stringify({ schema: 1, name: "t", description: "d", controls: ["key"], state })
+  assert.equal(D.parseBlockDef(block({ use: "obs", host: "{input.host}", background: true }), "t").ok, true)
+  const bad = D.parseBlockDef(block({ use: "obs", password: "hunter2" }), "t")
+  assert.equal(bad.error, "state: obs 'password' must be {input.<name>}, an input set to secret:<name>")
+})
+
 test("block state 'background' must be true or false, like the daemon (block.rs parse_state)", () => {
   const block = (state) => JSON.stringify({ schema: 1, name: "t", description: "d", controls: ["key"], state })
   assert.equal(D.parseBlockDef(block({ use: "clock", background: true }), "t").ok, true)

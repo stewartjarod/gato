@@ -175,6 +175,27 @@ fn port_number(text: &str) -> Result<u16, String> {
     }
 }
 
+/// Where an `obs` state connects, for people (`gato info`, the add confirmation): the host and
+/// port as written, an input-bound host said as such.
+pub fn describe(params: &Map<String, Value>) -> String {
+    let shown = |name: &str, default: &str| match params.get(name) {
+        None => default.to_string(),
+        Some(Value::String(s)) => match lan::host_placeholder(s.trim()) {
+            Some(input) if name == "host" => {
+                format!("a host you choose on your network (input `{input}`)")
+            }
+            Some(input) => format!("input `{input}`"),
+            None => s.clone(),
+        },
+        Some(v) => v.to_string(),
+    };
+    format!(
+        "OBS websocket (ws://) at {}, port {}",
+        shown("host", DEFAULT_HOST),
+        shown("port", &DEFAULT_PORT.to_string())
+    )
+}
+
 /// Where an `obs` source or action connects: a checked LAN host, a port and the keyring name
 /// of the password (never the password itself).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -901,6 +922,25 @@ mod tests {
         assert_eq!(
             ok(json!({"password": "x{input.pw}"})).unwrap_err(),
             PASSWORD_FORM
+        );
+    }
+
+    #[test]
+    fn connections_are_described_for_people() {
+        assert_eq!(
+            describe(&params(json!({}))),
+            "OBS websocket (ws://) at 127.0.0.1, port 4455"
+        );
+        assert_eq!(
+            describe(&params(
+                json!({"host": "{input.host}", "port": "{input.port}"})
+            )),
+            "OBS websocket (ws://) at a host you choose on your network (input `host`), \
+             port input `port`"
+        );
+        assert_eq!(
+            describe(&params(json!({"host": "studio.local", "port": 4460}))),
+            "OBS websocket (ws://) at studio.local, port 4460"
         );
     }
 

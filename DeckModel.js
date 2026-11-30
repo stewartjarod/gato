@@ -35,7 +35,7 @@ var DEFAULT_HAND_BACK = "streamdeck -n"
 var ACTION_TYPES = ["none", "command", "page", "gato", "hotkey"]
 // Every action type a schema v2 document may hold. ACTION_TYPES stays the list the inspector cycles through
 // (each of those has a default value); toggle, sequence, wait, back, block, set and add are edited as JSON for now.
-var ACTION_TYPES_V2 = ACTION_TYPES.concat(["toggle", "sequence", "wait", "back", "block", "set", "add", "http"])
+var ACTION_TYPES_V2 = ACTION_TYPES.concat(["toggle", "sequence", "wait", "back", "block", "set", "add", "http", "obs"])
 // Daemon variables (deck/src/vars.rs): name charset and the longest text value, in UTF-8 bytes.
 var VAR_NAME = /^[a-z0-9_.-]{1,64}$/
 var MAX_VAR_VALUE_BYTES = 256
@@ -532,6 +532,7 @@ function actionErrorIn(a, v2, seqDepth, step) {
   // `"var": null` counts as absent (a classic toggle), as in the daemon.
   if (a.type === "set" || a.type === "add" || (a.type === "toggle" && a.var != null)) return varActionError(a, needsV2)
   if (a.type === "http") return httpActionError(a, v2)
+  if (a.type === "obs") return obsActionError(a, v2)
   if (a.type === "toggle") {
     if (a.if === undefined) return "toggle needs 'if' with 'then' and 'else', or 'var'"
     inner = needsV2("toggle")
@@ -742,6 +743,141 @@ function httpActionError(a, v2) {
     }
     var written = typeof a.body === "string" ? a.body : JSON.stringify(a.body)
     if (utf8Length(written) > MAX_HTTP_BODY_BYTES) return "http 'body' is over " + (MAX_HTTP_BODY_BYTES / 1024) + " KiB"
+  }
+  return null
+}
+
+// The requests an obs action may send, with the data fields each needs (REQUESTS in deck/src/obs/mod.rs).
+var OBS_REQUESTS = [
+  ["SetCurrentProgramScene", [["sceneName", "text"]]],
+  ["ToggleStream", []], ["ToggleRecord", []], ["StartStream", []], ["StopStream", []], ["StartRecord", []], ["StopRecord", []],
+  ["ToggleInputMute", [["inputName", "text"]]],
+  ["SetStudioModeEnabled", [["studioModeEnabled", "bool"]]]
+]
+var OBS_KEYS = ["type", "request", "data"]
+var MAX_OBS_DATA_TEXT = 256
+
+// Mirrors obs_action + check_obs in deck/src/config.rs: shape first, then version 2, then the request's data.
+function obsActionError(a, v2) {
+  var keys = Object.keys(a)
+  for (var i = 0; i < keys.length; i++) if (OBS_KEYS.indexOf(keys[i]) < 0) return "obs: unknown key '" + keys[i] + "'"
+  var entry = null
+  for (i = 0; i < OBS_REQUESTS.length; i++) if (OBS_REQUESTS[i][0] === a.request) entry = OBS_REQUESTS[i]
+  if (!entry) return "obs 'request' must be one of " + OBS_REQUESTS.map(function (r) { return r[0] }).join(", ")
+  var data = a.data === undefined || a.data === null ? {} : a.data
+  if (!isObject(data)) return "obs 'data' must be an object"
+  if (!v2) return "obs action needs version 2"
+  var fields = entry[1]
+  var names = Object.keys(data)
+  for (i = 0; i < names.length; i++) {
+    if (!fields.some(function (f) { return f[0] === names[i] })) return "obs " + entry[0] + ": unknown 'data." + names[i] + "'"
+  }
+  for (i = 0; i < fields.length; i++) {
+    var name = fields[i][0], kind = fields[i][1], what = "obs 'data." + name + "'"
+    if (!(name in data)) return "obs " + entry[0] + " needs 'data." + name + "'"
+    var v = data[name], tpl
+    if (kind === "text") {
+      if (typeof v !== "string" || !v.trim()) return what + " must be non-empty text"
+      tpl = v
+    } else {
+      if (typeof v === "boolean") continue
+      if (typeof v !== "string" || v.indexOf("{") < 0) return what + " must be true, false or an {input.…} value"
+      tpl = v
+    }
+    var atoms
+    try { atoms = templateAtoms(tpl) } catch (e) { return what + ": " + e.message }
+    if (atoms.some(function (x) { return x.field === true && x.path.indexOf("input.") !== 0 })) return what + " may only use {input.…} values"
+    if (utf8Length(tpl) > MAX_OBS_DATA_TEXT) return what + " is longer than " + MAX_OBS_DATA_TEXT + " bytes"
+  }
+  return null
+}
+
+// local_name in deck/src/lan.rs: <labels>.local, lower case.
+function localName(host) {
+  if (host.length > 253 || host.slice(-6) !== ".local") return false
+  var stem = host.slice(0, -6)
+  return stem.length > 0 && stem.split(".").every(function (l) {
+    return /^[a-z0-9-]{1,63}$/.test(l) && l[0] !== "-" && l[l.length - 1] !== "-"
+  })
+}
+
+// check_host_value in deck/src/lan.rs: a LAN host written as a bare host. The reason, or null.
+function hostValueError(value) {
+  var host = value.trim().toLowerCase()
+  if (!host) return "is empty"
+  if (host.indexOf("@") >= 0) return "'" + value + "' must not have a user name"
+  if (host.indexOf(":") >= 0 || host.indexOf("[") >= 0) {
+    return "'" + value + "' must be a bare host: no port, no IPv6 address (the URL carries the port)"
+  }
+  if (!/^[A-Za-z0-9.-]+$/.test(host)) return "'" + value + "' is not a host name"
+  if (host === "169.254.169.254") return "'" + value + "' is the cloud metadata address, which is never allowed"
+  if (host === "localhost" || privateV4(host) || localName(host)) return null
+  return "'" + value + "' must be on your network: localhost, a private IPv4 address " +
+    "(10.x, 172.16-31.x, 192.168.x, 169.254.x, 127.x) or a .local name"
+}
+
+var OBS_PARAMS = ["host", "port", "password"]
+var OBS_PORT_RANGE = "obs 'port' must be a whole number from 1 to 65535"
+var OBS_PASSWORD_FORM = "obs 'password' must be {input.<name>}, an input set to secret:<name>"
+
+function obsPortError(text) {
+  var t = String(text).trim()
+  return /^\+?[0-9]+$/.test(t) && Number(t) >= 1 && Number(t) <= 65535 ? null : OBS_PORT_RANGE
+}
+
+// Mirrors validate_params("obs") in deck/src/sources/mod.rs and deck/src/obs/mod.rs for a block's state params
+// (`use` and `background` already taken out): every string is a valid template, then the obs rules.
+function obsParamsError(params) {
+  var names = Object.keys(params), i, inner
+  for (i = 0; i < names.length; i++) {
+    var strings = []
+    var collect = function (v) {
+      if (typeof v === "string") { if (v.indexOf("{") >= 0) strings.push(v) }
+      else if (Array.isArray(v)) v.forEach(collect)
+      else if (isObject(v)) Object.keys(v).forEach(function (k) { collect(v[k]) })
+    }
+    collect(params[names[i]])
+    for (var j = 0; j < strings.length; j++) {
+      inner = templateError(strings[j])
+      if (inner) return "obs '" + names[i] + "': " + inner
+    }
+  }
+  for (i = 0; i < names.length; i++) {
+    if (OBS_PARAMS.indexOf(names[i]) < 0) return "obs: unknown param '" + names[i] + "' (use " + OBS_PARAMS.join(", ") + ")"
+  }
+  var placeholders = function (name, tpl) {
+    var fields = templateAtoms(tpl).filter(function (x) { return x.field === true })
+    if (fields.some(function (x) { return x.path.indexOf("input.") !== 0 })) return { error: "obs '" + name + "' may only use {input.…} values" }
+    return { any: fields.length > 0 }
+  }
+  var r
+  if (params.host !== undefined) {
+    if (typeof params.host !== "string") return "obs: 'host' must be text"
+    r = placeholders("host", params.host)
+    if (r.error) return r.error
+    if (!r.any) {
+      inner = hostValueError(params.host)
+      if (inner) return "obs 'host' " + inner
+    }
+  }
+  if (params.port !== undefined) {
+    if (typeof params.port === "number") {
+      if (!isInt(params.port)) return OBS_PORT_RANGE
+      inner = obsPortError(params.port)
+      if (inner) return inner
+    } else if (typeof params.port === "string") {
+      r = placeholders("port", params.port)
+      if (r.error) return r.error
+      if (!r.any) {
+        inner = obsPortError(params.port)
+        if (inner) return inner
+      }
+    } else {
+      return OBS_PORT_RANGE
+    }
+  }
+  if (params.password !== undefined) {
+    if (typeof params.password !== "string" || !/^\{input\.[A-Za-z0-9_-]+\}$/.test(params.password.trim())) return OBS_PASSWORD_FORM
   }
   return null
 }
@@ -1435,6 +1571,13 @@ function parseBlockDef(text, folder) {
   if (isObject(root.state) && root.state.background !== undefined && typeof root.state.background !== "boolean") {
     return bad("state: 'background' must be true or false")
   }
+  // An obs state's params: the daemon's validate_params message (deck/src/obs/mod.rs).
+  if (isObject(root.state) && root.state.use === "obs") {
+    var obsParams = {}
+    Object.keys(root.state).forEach(function (k) { if (k !== "use" && k !== "background") obsParams[k] = root.state[k] })
+    var obsError = obsParamsError(obsParams)
+    if (obsError) return bad("state: " + obsError)
+  }
   var specs = root.inputs === undefined ? {} : root.inputs
   if (!isObject(specs)) return bad("'inputs' must be an object")
   var inputs = []
@@ -1994,7 +2137,7 @@ if (typeof module !== "undefined" && module.exports) {
     MIN_SCHEMA_VERSION, DAEMON_UNIT, STREAMDECK_UI_STOP, DEFAULT_HAND_BACK, ACTION_TYPES, ACTION_TYPES_V2, STATE_KEYS, LAYOUTS,
     layout, kinds, layoutFor, inferKind, slotsFor, cursorMove,
     cloneJson, isInt, isHexColour, cycle,
-    hotkeyError, actionError, exprError, commandError, shellLineError, documentForSave, iconError, sourceError, slotErrors, validateDocument, parseDocument, emptyDocument,
+    hotkeyError, actionError, obsParamsError, exprError, commandError, shellLineError, documentForSave, iconError, sourceError, slotErrors, validateDocument, parseDocument, emptyDocument,
     emptyPage, emptyDeck, normalizeDeck,
     withDeck, removeDeck, setDeckField, pagesOf, slotValue, addPage, renamePage, deletePage, movePage,
     setSlot, deleteSlot, patchSlot, moveSlot, copySlot, pasteSlot,

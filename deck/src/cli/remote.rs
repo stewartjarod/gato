@@ -646,8 +646,9 @@ fn read_index(repo: &Path) -> Result<registry::Index, CliError> {
 }
 
 /// What a block can run, from its raw `block.json`: the `program` state's command line, every
-/// `command`, `hotkey`, `gato` and `http` action under `on` (through toggles and sequences; an
-/// `http` action as `http <METHOD> <url as written>`) and the `act` script.
+/// `command`, `hotkey`, `gato`, `http` and `obs` action under `on` (through toggles and
+/// sequences; an `http` action as `http <METHOD> <url as written>`, an `obs` one as
+/// `obs <request> <data>`) and the `act` script.
 fn commands(raw: &Value) -> Vec<Value> {
     fn walk(action: &Value, from: &str, out: &mut Vec<Value>) {
         match action["type"].as_str() {
@@ -674,6 +675,14 @@ fn commands(raw: &Value) -> Vec<Value> {
                 let method = action["method"].as_str().unwrap_or("?");
                 let url = action["url"].as_str().unwrap_or("?");
                 out.push(json!({"from": from, "run": format!("http {method} {url}")}));
+            }
+            Some("obs") => {
+                let request = action["request"].as_str().unwrap_or("?");
+                let line = match action.get("data").filter(|d| !d.is_null()) {
+                    Some(d) => format!("obs {request} {d}"),
+                    None => format!("obs {request}"),
+                };
+                out.push(json!({"from": from, "run": line}));
             }
             Some("gato") => {
                 let method = action["method"].as_str().unwrap_or("");
@@ -796,11 +805,10 @@ fn confirmation(
     c.insert("hosts".into(), json!(derived.hosts));
     c.insert(
         "hosts_described".into(),
-        json!(derived
-            .hosts
-            .iter()
-            .map(|h| crate::lan::describe_host(h))
-            .collect::<Vec<_>>()),
+        json!(registry::hosts_described(
+            &derived.hosts,
+            raw["state"].as_object()
+        )),
     );
     c.insert("paths".into(), json!(derived.paths));
     c.insert(
@@ -1198,5 +1206,46 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn obs_actions_and_the_obs_connection_are_shown() {
+        let raw = json!({
+            "state": {"use": "obs", "host": "{input.host}", "password": "{input.password}"},
+            "on": {
+                "press": {"type": "obs", "request": "SetCurrentProgramScene",
+                          "data": {"sceneName": "{input.scene}"}},
+                "hold": {"type": "toggle", "if": "state.recording",
+                         "then": {"type": "obs", "request": "StopRecord"},
+                         "else": {"type": "obs", "request": "StartRecord"}}
+            }
+        });
+        let runs: Vec<String> = commands(&raw)
+            .iter()
+            .map(|c| {
+                format!(
+                    "{}: {}",
+                    c["from"].as_str().unwrap(),
+                    c["run"].as_str().unwrap()
+                )
+            })
+            .collect();
+        assert_eq!(
+            runs,
+            [
+                r#"on press: obs SetCurrentProgramScene {"sceneName":"{input.scene}"}"#,
+                "on hold (then): obs StopRecord",
+                "on hold (else): obs StartRecord",
+            ]
+        );
+        assert_eq!(
+            registry::hosts_described(&["api.example.org".into()], raw["state"].as_object()),
+            [
+                "api.example.org",
+                "OBS websocket (ws://) at a host you choose on your network (input `host`), port 4455"
+            ]
+        );
+        let not_obs = json!({"use": "http", "url": "https://x.org/"});
+        assert!(registry::hosts_described(&[], not_obs.as_object()).is_empty());
     }
 }

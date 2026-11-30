@@ -281,6 +281,21 @@ pub fn parse_index(text: &str, shown: &str) -> Result<Index, CliError> {
     Ok(index)
 }
 
+/// Where a block connects, for people: its `hosts` (an input-bound one said as such), then its
+/// OBS websocket when its state uses `obs` (`state` is the raw state object or its params).
+pub fn hosts_described(
+    hosts: &[String],
+    state: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Vec<String> {
+    let mut out: Vec<String> = hosts.iter().map(|h| crate::lan::describe_host(h)).collect();
+    if let Some(st) = state {
+        if st.get("use").is_none_or(|u| u == "obs") {
+            out.push(crate::obs::describe(st));
+        }
+    }
+    out
+}
+
 /// A `paths` entry for people: a literal path as is; a template says what fills it in, so it is
 /// never mistaken for a real path (`{state.art}` → `a file path set by the mpris state
 /// ({state.art})`).

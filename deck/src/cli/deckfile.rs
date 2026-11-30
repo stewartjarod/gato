@@ -412,7 +412,7 @@ pub fn set_key(map: &mut Map<String, Value>, key: &str, value: Value) {
 }
 
 const V2_ACTIONS: &[&str] = &[
-    "toggle", "sequence", "wait", "back", "block", "set", "add", "http",
+    "toggle", "sequence", "wait", "back", "block", "set", "add", "http", "obs",
 ];
 
 fn action_needs_v2(a: &Value) -> bool {
