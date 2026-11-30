@@ -319,20 +319,32 @@ fn check_index(idx: &str) -> Result<u8, ()> {
     idx.parse::<u8>().map_err(|_| ())
 }
 
-/// `glyph:` and `file:` candidates; v2 adds `asset:` (a file in the key's block folder), so only
-/// a key that uses a block (`in_block`) may name one.
+/// `glyph:` and `file:` candidates; v2 adds `asset:` (a file in the key's block folder) and
+/// `url:` (an https image through the art cache), so only a key that uses a block (`in_block`)
+/// may name one. A `url:` without a placeholder must be an `https://` address.
 fn check_icon(spec: &str, v2: bool, in_block: bool) -> Result<(), String> {
     for candidate in spec.split('|') {
         let c = candidate.trim();
         let asset = v2 && c.starts_with("asset:");
+        let url = v2 && c.starts_with("url:");
         if asset && !in_block {
             return Err("asset: icons only work in blocks".into());
         }
-        if !(c.starts_with("glyph:") || c.starts_with("file:") || asset) {
-            return Err(format!(
-                "icon candidate '{c}' must start with glyph: or file:{}",
-                if v2 { " or asset:" } else { "" }
-            ));
+        if url && !in_block {
+            return Err("url: icons only work in blocks".into());
+        }
+        if url {
+            let rest = c["url:".len()..].trim();
+            if !rest.contains('{') && !rest.starts_with("https://") {
+                return Err(format!("url: icon '{c}' must be an https:// address"));
+            }
+        }
+        if !(c.starts_with("glyph:") || c.starts_with("file:") || asset || url) {
+            return Err(if v2 {
+                format!("icon candidate '{c}' must start with glyph:, file:, asset: or url:")
+            } else {
+                format!("icon candidate '{c}' must start with glyph: or file:")
+            });
         }
     }
     Ok(())
@@ -788,6 +800,23 @@ mod tests {
                 err.contains("source 'run': a line run by a shell cannot use {…} values"),
                 "{run}: {err}"
             );
+        }
+    }
+
+    /// The shared icon verdicts (tests/fixtures/deck-v2/icon-cases.json, also run by
+    /// tests/deck.test.js against DeckModel.js).
+    #[test]
+    fn icon_verdicts_match_the_shared_table() {
+        let table: Value = serde_json::from_str(&fixture("deck-v2/icon-cases.json")).unwrap();
+        for c in table["cases"].as_array().unwrap() {
+            let icon = c["icon"].as_str().unwrap();
+            let got = check_icon(
+                icon,
+                c["v2"].as_bool().unwrap(),
+                c["inBlock"].as_bool().unwrap(),
+            )
+            .err();
+            assert_eq!(got.as_deref(), c["expect"].as_str(), "{icon}");
         }
     }
 

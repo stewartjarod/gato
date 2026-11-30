@@ -1,0 +1,17 @@
+{
+  "about": "deck.json icon verdicts shared by deck/src/config.rs (check_icon) and DeckModel.js (iconError): expect null passes, otherwise the exact error",
+  "cases": [
+    { "icon": "glyph:A|file:~/x.png", "v2": false, "inBlock": false, "expect": null },
+    { "icon": "asset:on.png|glyph:A", "v2": true, "inBlock": true, "expect": null },
+    { "icon": "url:https://img.example.org/a.png|glyph:A", "v2": true, "inBlock": true, "expect": null },
+    { "icon": "url:https://img.example.org/{input.id}.png", "v2": true, "inBlock": true, "expect": null },
+    { "icon": "url:{state.cover}|glyph:A", "v2": true, "inBlock": true, "expect": null },
+    { "icon": "url:https://img.example.org/a.png", "v2": true, "inBlock": false, "expect": "url: icons only work in blocks" },
+    { "icon": "url:http://img.example.org/a.png", "v2": true, "inBlock": true, "expect": "url: icon 'url:http://img.example.org/a.png' must be an https:// address" },
+    { "icon": "url:", "v2": true, "inBlock": true, "expect": "url: icon 'url:' must be an https:// address" },
+    { "icon": "url:https://img.example.org/a.png", "v2": false, "inBlock": false, "expect": "icon candidate 'url:https://img.example.org/a.png' must start with glyph: or file:" },
+    { "icon": "asset:on.png", "v2": true, "inBlock": false, "expect": "asset: icons only work in blocks" },
+    { "icon": "mdi:x", "v2": true, "inBlock": true, "expect": "icon candidate 'mdi:x' must start with glyph:, file:, asset: or url:" },
+    { "icon": "asset:on.png", "v2": false, "inBlock": false, "expect": "icon candidate 'asset:on.png' must start with glyph: or file:" }
+  ]
+}

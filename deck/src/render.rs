@@ -339,9 +339,18 @@ fn icon_file(path: PathBuf) -> Option<IconSrc> {
 /// (relative, no `..`, and still inside after symlinks). A `file:` path a block provides (fixed
 /// or templated from state) must be in the art cache or pass [`crate::scope::check_file_for`];
 /// `deck_icon` marks the deck.json `icon` the user typed, which only needs to be a regular file.
-pub fn block_icon(spec: &str, dir: Option<&Path>, deck_icon: bool) -> Option<IconSrc> {
+/// `url:<https url>` is whatever `url_icon` has in the art cache for it (see
+/// [`crate::sources::art::UrlIcons`]); not there yet, the next candidate is tried.
+pub fn block_icon(
+    spec: &str,
+    dir: Option<&Path>,
+    deck_icon: bool,
+    url_icon: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Option<IconSrc> {
     spec.split('|').map(str::trim).find_map(|candidate| {
-        if let Some(rest) = candidate.strip_prefix("asset:") {
+        if let Some(rest) = candidate.strip_prefix("url:") {
+            icon_file(url_icon(rest.trim())?)
+        } else if let Some(rest) = candidate.strip_prefix("asset:") {
             let rel = Path::new(rest.trim());
             let dir = std::fs::canonicalize(dir?).ok()?;
             let plain = rel
@@ -544,6 +553,22 @@ pub fn control_visual(
     pal: &Palette,
     flash: bool,
 ) -> KeyVisual {
+    let art = crate::sources::art::default_dir();
+    let cached = |url: &str| crate::sources::art::cached(url, &art);
+    control_visual_with(rc, live, state, states, pal, flash, &cached)
+}
+
+/// [`control_visual`] with `url:` icons looked up by `url_icon` (the daemon's fetcher; the
+/// plain one only reads the art cache).
+pub fn control_visual_with(
+    rc: &Resolved,
+    live: Option<&LiveOutcome>,
+    state: Option<&Value>,
+    states: &BTreeMap<String, Value>,
+    pal: &Palette,
+    flash: bool,
+    url_icon: &dyn Fn(&str) -> Option<PathBuf>,
+) -> KeyVisual {
     let rc = match rc {
         Ok(rc) => rc,
         Err(_) => return alarm_visual(None, pal, flash),
@@ -557,7 +582,7 @@ pub fn control_visual(
     if let Some(LiveOutcome::Failed(_)) = live {
         return alarm_visual(report.title, pal, flash);
     }
-    let icon = |spec: &str| block_icon(spec, rc.dir.as_deref(), rc.deck_icon);
+    let icon = |spec: &str| block_icon(spec, rc.dir.as_deref(), rc.deck_icon, url_icon);
     key_visual_with(
         None,
         states,
@@ -1853,6 +1878,72 @@ mod tests {
             icon(&rc, String::new()),
             Some(IconSrc::File { .. })
         ));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn url_icons_come_from_the_resolver_or_fall_back() {
+        let d = crate::testutil::unit_tmp("render-url-icon");
+        let cached = d.join("cached.png");
+        write_png(&cached, 8, 8);
+        let mut rc = crate::resolve::ResolvedControl {
+            block: Some("blk".into()),
+            inputs: [("id".to_string(), serde_json::json!("42"))].into(),
+            state: None,
+            render: BTreeMap::new(),
+            on: BTreeMap::new(),
+            dir: Some(d.clone()),
+            hosts: vec![],
+            act: None,
+            inline: None,
+            deck_icon: false,
+        };
+        rc.render.insert(
+            "icon".into(),
+            crate::template::parse_slot(&serde_json::json!(
+                "url:https://img.example.org/{input.id}.png|glyph:X"
+            ))
+            .unwrap(),
+        );
+        let asked = std::cell::RefCell::new(Vec::new());
+        let have = std::cell::Cell::new(false);
+        let resolver = |u: &str| {
+            asked.borrow_mut().push(u.to_string());
+            have.get().then(|| cached.clone())
+        };
+        let draw = |rc: &crate::resolve::ResolvedControl| {
+            control_visual_with(
+                &Ok(rc.clone()),
+                None,
+                None,
+                &BTreeMap::new(),
+                &Palette::default(),
+                false,
+                &resolver,
+            )
+            .icon
+        };
+        // Not fetched yet: the fallback glyph, and the templated URL was asked for.
+        assert_eq!(draw(&rc), Some(IconSrc::Glyph('X')));
+        assert_eq!(
+            asked.borrow().as_slice(),
+            ["https://img.example.org/42.png"]
+        );
+        have.set(true);
+        assert!(matches!(draw(&rc), Some(IconSrc::File { path, .. }) if path == cached));
+        // The same for a url: icon the user typed in deck.json for a block key.
+        rc.deck_icon = true;
+        assert!(matches!(draw(&rc), Some(IconSrc::File { .. })));
+        // The plain renderer never fetches: an uncached URL falls through.
+        assert_eq!(
+            block_icon(
+                "url:https://img.example.org/never.png|glyph:Y",
+                None,
+                false,
+                &|_| None
+            ),
+            Some(IconSrc::Glyph('Y'))
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

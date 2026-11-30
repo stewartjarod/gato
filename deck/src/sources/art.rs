@@ -18,6 +18,7 @@ use crate::actions::run_bounded_input;
 use crate::paths;
 use crate::scope::{parse_url, CheckedUrl};
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::{DirBuilder, File, OpenOptions, Permissions};
 use std::io::{Read, Write};
@@ -25,6 +26,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const ART_CAP: usize = 2 * 1024 * 1024;
@@ -367,6 +369,97 @@ impl FailCache {
     }
 }
 
+/// Most key-icon downloads running at once.
+pub const MAX_ICON_FETCHES: usize = 4;
+
+/// Downloads a URL into the cache (blocking); `None` on refusal or failure.
+pub type FetchFn = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+
+/// Key icons from `url:<https url>`: the art cache and the art policy ([`art_url`], 2 MiB,
+/// at most 1024 px, PNG/JPEG), fetched off the daemon thread. [`UrlIcons::icon`] answers from
+/// the cache at once; an uncached URL starts a download (at most [`MAX_ICON_FETCHES`] at once,
+/// one per URL, a failed one not again for [`RETRY_AFTER`]) and `done` is called when it ends,
+/// so the daemon can redraw.
+pub struct UrlIcons {
+    dir: PathBuf,
+    fetch: FetchFn,
+    done: Arc<dyn Fn() + Send + Sync>,
+    state: Arc<Mutex<(HashSet<String>, FailCache)>>,
+}
+
+impl UrlIcons {
+    /// Production: [`fetch`] into `dir` with the daemon's `PATH`.
+    pub fn new(dir: PathBuf, base_path: OsString, done: Arc<dyn Fn() + Send + Sync>) -> UrlIcons {
+        let into = dir.clone();
+        UrlIcons::with_fetch(
+            dir,
+            Arc::new(move |url: &str| fetch(url, &base_path, &into)),
+            done,
+        )
+    }
+
+    pub fn with_fetch(dir: PathBuf, fetch: FetchFn, done: Arc<dyn Fn() + Send + Sync>) -> UrlIcons {
+        UrlIcons {
+            dir,
+            fetch,
+            done,
+            state: Arc::default(),
+        }
+    }
+
+    /// The cached file for `url`, or `None` (and a background download when allowed).
+    pub fn icon(&self, url: &str) -> Option<PathBuf> {
+        if let Err(e) = art_url(url) {
+            log::debug!("icon: {e}");
+            return None;
+        }
+        if let Some(p) = cached(url, &self.dir) {
+            return Some(p);
+        }
+        let mut g = self.state.lock().unwrap();
+        let now = Instant::now();
+        if g.0.contains(url) || g.0.len() >= MAX_ICON_FETCHES || !g.1.should_try(url, now) {
+            return None;
+        }
+        g.0.insert(url.to_string());
+        drop(g);
+        let (url, fetch, done, state) = (
+            url.to_string(),
+            self.fetch.clone(),
+            self.done.clone(),
+            self.state.clone(),
+        );
+        std::thread::spawn(move || {
+            let got = fetch(&url);
+            {
+                let mut g = state.lock().unwrap();
+                g.0.remove(&url);
+                if got.is_none() {
+                    log::warn!("icon {url}: not downloaded (tried again in 5 min)");
+                    g.1.failed(&url, Instant::now());
+                }
+            }
+            done();
+        });
+        None
+    }
+
+    /// Downloads running now.
+    pub fn in_flight(&self) -> usize {
+        self.state.lock().unwrap().0.len()
+    }
+}
+
+/// The cache file for an art URL that passes [`art_url`], if it was downloaded already.
+pub fn cached(url: &str, dir: &Path) -> Option<PathBuf> {
+    art_url(url).ok()?;
+    let p = cache_path(dir, url);
+    std::fs::symlink_metadata(&p)
+        .ok()
+        .filter(|m| m.is_file())
+        .map(|_| p)
+}
+
 /// SHA-256 of `data` as lower-case hex (cache file names depend on it staying stable).
 pub fn sha256_hex(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
@@ -398,6 +491,91 @@ mod tests {
         let mut v = encode(4, 4);
         v.resize(v.len() + extra, 0);
         v
+    }
+
+    /// A `UrlIcons` whose fetch counts calls and returns `result` for every URL.
+    fn counting(
+        dir: &Path,
+        result: Option<PathBuf>,
+    ) -> (
+        UrlIcons,
+        Arc<std::sync::atomic::AtomicUsize>,
+        std::sync::mpsc::Receiver<()>,
+    ) {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n = calls.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let icons = UrlIcons::with_fetch(
+            dir.to_path_buf(),
+            Arc::new(move |_url: &str| {
+                n.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(50));
+                result.clone()
+            }),
+            Arc::new(move || {
+                let _ = tx.send(());
+            }),
+        );
+        (icons, calls, rx)
+    }
+
+    #[test]
+    fn url_icons_fetch_once_in_the_background_and_follow_the_art_policy() {
+        let d = tmp("url-icons");
+        let got = d.join("got.img");
+        std::fs::write(&got, png(0)).unwrap();
+        let (icons, calls, done) = counting(&d, Some(got.clone()));
+        let url = "https://img.example.org/a.png";
+        // Not cached: nothing yet, one fetch however often it is asked for.
+        assert_eq!(icons.icon(url), None);
+        assert_eq!(icons.icon(url), None);
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        // Refused by the art policy: never fetched.
+        for bad in [
+            "http://img.example.org/a.png",
+            "https://127.0.0.1/a.png",
+            "https://192.168.1.10/a.png",
+            "https://localhost/a.png",
+            "https://printer.local/a.png",
+            "file:///etc/passwd",
+        ] {
+            assert_eq!(icons.icon(bad), None, "{bad}");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_cached_url_icon_is_served_from_the_cache() {
+        let d = tmp("url-icons-cached");
+        let (icons, calls, _done) = counting(&d, None);
+        let url = "https://img.example.org/c.png";
+        std::fs::write(cache_path(&d, url), png(0)).unwrap();
+        assert_eq!(icons.icon(url), Some(cache_path(&d, url)));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn failed_url_icons_wait_before_another_try_and_fetches_are_capped() {
+        let d = tmp("url-icons-fail");
+        let (icons, calls, done) = counting(&d, None);
+        assert_eq!(icons.icon("https://img.example.org/f.png"), None);
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(icons.icon("https://img.example.org/f.png"), None);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "not retried at once");
+        // At most MAX_ICON_FETCHES at a time; the rest are asked for again on a later draw.
+        for i in 0..20 {
+            icons.icon(&format!("https://img.example.org/{i}.png"));
+        }
+        assert!(icons.in_flight() <= MAX_ICON_FETCHES);
+        for _ in 0..MAX_ICON_FETCHES {
+            done.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

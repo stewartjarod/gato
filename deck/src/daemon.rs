@@ -21,6 +21,7 @@ use crate::protocol::{self, Op, PageTarget};
 use crate::render::{self, KeyVisual, LiveOutcome, Palette, Renderer, SegmentVisual};
 use crate::resolve::ResolvedControl;
 use crate::server;
+use crate::sources::art::{self, UrlIcons};
 use crate::sources::{hyprland, program, SourceHub, SourceKey};
 use crate::template::{eval, parse_expr, render_str, Scope};
 use elgato_streamdeck::info::Kind;
@@ -31,6 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -98,6 +100,8 @@ pub enum Ev {
     Hotplug,
     /// The udev listener failed: go back to scanning every 2 s.
     HotplugStopped,
+    /// A `url:` key icon download ended (cached or failed): redraw.
+    IconFetched,
     Shutdown,
 }
 
@@ -165,7 +169,18 @@ pub fn spawn(opts: Options) -> io::Result<Handle> {
     if let Some(cfg) = opts.hyprland {
         hub.set_hyprland(hyprland::Monitor::start(cfg, tx.clone()));
     }
+    let url_icons = {
+        let tx = tx.clone();
+        UrlIcons::new(
+            art::default_dir(),
+            hub.base_path().to_os_string(),
+            Arc::new(move || {
+                let _ = tx.send(Ev::IconFetched);
+            }),
+        )
+    };
     let mut daemon = Daemon {
+        url_icons,
         tx: tx.clone(),
         rx,
         enumerator: opts.enumerator,
@@ -379,6 +394,8 @@ struct Daemon {
     /// waiting out a double-press window.
     gestures: HashMap<(String, usize, u8), Gestures>,
     hub: SourceHub,
+    /// `url:` key icons: the art cache, downloads in the background.
+    url_icons: UrlIcons,
     /// The latest result of each source, kept across page flips and sleep so a key shows its
     /// last value until the source reports again.
     outcomes: HashMap<SourceKey, LiveOutcome>,
@@ -529,6 +546,7 @@ impl Daemon {
                 self.next_scan = Instant::now();
             }
             Ev::ActionDone(key) => self.hub.refresh(&key),
+            Ev::IconFetched => self.redraw_all(),
             Ev::Nav { serial, nav } => match nav {
                 Nav::To(target) => self.change_page(&serial, target),
                 Nav::Back => self.go_back(&serial),
@@ -1075,13 +1093,14 @@ impl Daemon {
                     }
                     Some(rc) => {
                         let (live, state) = self.control_state(&id);
-                        render::control_visual(
+                        render::control_visual_with(
                             rc,
                             live,
                             state.as_ref(),
                             &self.states,
                             &self.palette,
                             false,
+                            &|url| self.url_icons.icon(url),
                         )
                     }
                 }

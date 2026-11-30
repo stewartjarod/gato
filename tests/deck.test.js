@@ -985,3 +985,8 @@ test("when expressions: same parse verdicts as the daemon (tests/fixtures/deck-v
   const cases = readJson(path.join(V2, "expr-cases.json")).cases
   for (const c of cases) assert.equal(D.exprError(c.expr), c.expect, c.expr)
 })
+
+test("icons: same verdicts as the daemon (tests/fixtures/deck-v2/icon-cases.json)", () => {
+  const cases = readJson(path.join(V2, "icon-cases.json")).cases
+  for (const c of cases) assert.equal(D.iconError(c.icon, c.v2, c.inBlock), c.expect, c.icon)
+})
