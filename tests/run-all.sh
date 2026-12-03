@@ -118,12 +118,12 @@ if [ -z "$QMLLINT" ]; then
 else
   echo "== qmllint over every .qml"
   # Known noise from running outside the Omarchy shell (qs.* and Quickshell modules are not on the lint path,
-  # e.g. on a CI runner; then Color resolves to Qt's own type)
+  # e.g. on a CI runner; then Color resolves to Qt's own type, and Commons.Color has no namespace to resolve in)
   # and from qmllint's stricter style checks. Anything else reported as Error or Warning fails.
   # Since qmllint 6.12.1 (warnings 6.12.0 did not print): `var` in a block, a style check. Matched as the whole
   # warning line, so any other 6.12.1 warning (a shadowed Item property, a duplicate binding) still fails.
   NOISE_6121='^Warning: [^:]+\.qml:[0-9]+:[0-9]+: var declaration in block scope is hoisted to function scope( \[[a-z-]+\])?$'
-  NOISE='Unqualified access|Failed to import qs\.|importing module "qs\.|Did you add all imports|is used but it is not resolved|inheritance cycle|not found on type "QObject"|unknown grouped property scope|is missing required property|Failed to import Quickshell|Warnings occurred while importing module|not found on type "QQuickColor"|not found on type \[missing-property\]|unknown attached property scope|Type PanelWindow is not creatable'
+  NOISE='Unqualified access|Failed to import qs\.|importing module "qs\.|Did you add all imports|is used but it is not resolved|inheritance cycle|not found on type "QObject"|unknown grouped property scope|is missing required property|Failed to import Quickshell|Warnings occurred while importing module|not found on type "QQuickColor"|not found on type \[missing-property\]|Type not found in namespace \[unresolved-type\]|Member "Color" not found on type "undefined"|unknown attached property scope|Type PanelWindow is not creatable'
   : > "$TMP/lint.real"
   count=0
   while IFS= read -r f; do
