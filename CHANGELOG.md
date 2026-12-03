@@ -6,6 +6,8 @@ All notable changes to this plugin are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-02
+
 ### Fixed
 - **shell:** Omarchy 4.5 / 4.6+ (Qt 6.12) ships its own `QtQuick.Color`, which shadows the bare `Color` singleton. Every colour reference is now `Commons.Color.*` (`import qs.Commons as Commons`)
 - **bar:** the bar icon centres itself on vertical (left/right) bars
@@ -102,6 +104,7 @@ These versions were released before this repository was published, so they have 
 - **prompter:** handle monitor changes after derived bindings update
 - **deck:** drop the read-only implicitHeight assignment on DeckField's Loader
 
-[Unreleased]: https://github.com/stewartjarod/gato/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/stewartjarod/gato/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/stewartjarod/gato/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/stewartjarod/gato/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/stewartjarod/gato/releases/tag/v0.3.0
