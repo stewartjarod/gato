@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import qs.Commons
+import qs.Commons as Commons
 import "PrompterModel.js" as Model
 
 // Ported from io.github.dominicboettger.prompter 0.9.3 (MIT, Dominic Boettger)
@@ -81,7 +82,7 @@ PanelWindow {
 
   Rectangle {
     anchors.fill: parent
-    color: Color.background
+    color: Commons.Color.background
 
     // The beam splitter shows a mirrored image: flip the whole content so the text reads through the glass.
     transform: Scale {
@@ -119,7 +120,7 @@ PanelWindow {
               leftPadding: Math.round(overlay.width * 0.06)
               rightPadding: leftPadding
               text: String(modelData.title || "")
-              color: Color.accent
+              color: Commons.Color.accent
               font.family: Style.font.family
               font.pixelSize: Math.round(overlay.baseFontSize * 0.7)
               font.bold: true
@@ -133,7 +134,7 @@ PanelWindow {
               leftPadding: Math.round(overlay.width * 0.06)
               rightPadding: leftPadding
               text: String(modelData.text || "")
-              color: Color.foreground
+              color: Commons.Color.foreground
               font.family: Style.font.family
               font.pixelSize: overlay.baseFontSize
               font.bold: true
@@ -152,8 +153,8 @@ PanelWindow {
       anchors.right: parent.right
       height: Math.max(0, overlay.eyelineY - overlay.baseFontSize)
       gradient: Gradient {
-        GradientStop { position: 0.0; color: Color.background }
-        GradientStop { position: 1.0; color: Qt.alpha(Color.background, 0) }
+        GradientStop { position: 0.0; color: Commons.Color.background }
+        GradientStop { position: 1.0; color: Qt.alpha(Commons.Color.background, 0) }
       }
     }
 
@@ -163,8 +164,8 @@ PanelWindow {
       anchors.right: parent.right
       height: overlay.height * 0.35
       gradient: Gradient {
-        GradientStop { position: 0.0; color: Qt.alpha(Color.background, 0) }
-        GradientStop { position: 1.0; color: Color.background }
+        GradientStop { position: 0.0; color: Qt.alpha(Commons.Color.background, 0) }
+        GradientStop { position: 1.0; color: Commons.Color.background }
       }
     }
 
@@ -174,7 +175,7 @@ PanelWindow {
       x: Math.round(overlay.width * 0.012)
       y: overlay.eyelineY - height / 2
       text: "󰍟"
-      color: Color.accent
+      color: Commons.Color.accent
       font.family: Style.font.family
       font.pixelSize: Math.round(overlay.baseFontSize * 0.8)
     }
@@ -191,7 +192,7 @@ PanelWindow {
         var remaining = Model.remainingSeconds(max - scroller.contentY, overlay.service.scrollSpeed)
         return pct + "% · " + (remaining < 0 ? "–" : Model.formatDuration(remaining))
       }
-      color: Qt.darker(Color.foreground, 1.6)
+      color: Qt.darker(Commons.Color.foreground, 1.6)
       font.family: Style.font.family
       font.pixelSize: Math.round(overlay.baseFontSize * 0.45)
     }
@@ -200,13 +201,13 @@ PanelWindow {
     Rectangle {
       visible: overlay.countdown > 0
       anchors.fill: parent
-      color: Qt.alpha(Color.background, 0.85)
+      color: Qt.alpha(Commons.Color.background, 0.85)
 
       Text {
         textFormat: Text.PlainText
         anchors.centerIn: parent
         text: String(overlay.countdown)
-        color: Color.accent
+        color: Commons.Color.accent
         font.family: Style.font.family
         font.pixelSize: Math.round(overlay.height * 0.5)
         font.bold: true
@@ -221,7 +222,7 @@ PanelWindow {
       anchors.bottom: parent.bottom
       anchors.bottomMargin: Math.round(overlay.height * 0.04)
       text: "Press play in the Gato Prompter tab"
-      color: Qt.darker(Color.foreground, 1.8)
+      color: Qt.darker(Commons.Color.foreground, 1.8)
       font.family: Style.font.family
       font.pixelSize: Math.round(overlay.baseFontSize * 0.4)
     }

@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import "DeckModel.js" as Model
 import "PrompterModel.js" as PrompterModel
 
@@ -347,7 +348,7 @@ Item {
       Text {
         textFormat: Text.PlainText
         text: "Stream Deck"
-        color: Color.menu.text
+        color: Commons.Color.menu.text
         font.family: Style.font.family
         font.pixelSize: Style.font.heading
         font.bold: true
@@ -358,7 +359,7 @@ Item {
         textFormat: Text.PlainText
         width: column.width
         text: root.statusLine
-        color: root.degraded ? Color.urgent : Color.muted
+        color: root.degraded ? Commons.Color.urgent : Commons.Color.muted
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.body
@@ -370,7 +371,7 @@ Item {
         width: column.width
         visible: text !== ""
         text: root.device ? root.device.actionNote : ""
-        color: Color.muted
+        color: Commons.Color.muted
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.body
@@ -382,7 +383,7 @@ Item {
         width: column.width
         visible: text !== ""
         text: root.device ? root.device.conflictNote : ""
-        color: Color.urgent
+        color: Commons.Color.urgent
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.body
@@ -394,7 +395,7 @@ Item {
         width: column.width
         visible: text !== ""
         text: root.error !== "" ? root.error : root.note
-        color: root.error !== "" ? Color.urgent : Color.muted
+        color: root.error !== "" ? Commons.Color.urgent : Commons.Color.muted
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.body
@@ -443,7 +444,7 @@ Item {
         width: column.width
         visible: root.decks.length === 0
         text: "No deck connected and none saved. Plug one in; it is picked up when the daemon runs."
-        color: Color.muted
+        color: Commons.Color.muted
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.body
@@ -460,7 +461,7 @@ Item {
           textFormat: Text.PlainText
           width: parent.width
           text: "This deck has no layout yet. Start empty, or import one."
-          color: Color.muted
+          color: Commons.Color.muted
           wrapMode: Text.WordWrap
           font.family: Style.font.family
           font.pixelSize: Style.font.body
@@ -528,7 +529,7 @@ Item {
           textFormat: Text.PlainText
           id: appsLabel
           text: "Apps on this page: " + (root.appsText === "" ? "none (a manual page)" : root.appsText)
-          color: Color.muted
+          color: Commons.Color.muted
           elide: Text.ElideRight
           width: column.width - appsButton.width - Style.spacing.sm
           font.family: Style.font.family
@@ -556,7 +557,7 @@ Item {
         width: column.width
         visible: root.appsWarning !== ""
         text: root.appsWarning
-        color: Color.urgent
+        color: Commons.Color.urgent
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
@@ -571,7 +572,7 @@ Item {
         Text {
           textFormat: Text.PlainText
           text: "Brightness " + (root.deck ? root.deck.brightness : "") + "%"
-          color: Color.muted
+          color: Commons.Color.muted
           font.family: Style.font.family
           font.pixelSize: Style.font.body
           renderType: Text.NativeRendering
@@ -581,7 +582,7 @@ Item {
         Text {
           textFormat: Text.PlainText
           text: "Sleep after " + (root.deck && root.deck.sleepAfterMin ? root.deck.sleepAfterMin + " min" : "never")
-          color: Color.muted
+          color: Commons.Color.muted
           font.family: Style.font.family
           font.pixelSize: Style.font.body
           renderType: Text.NativeRendering
@@ -597,7 +598,7 @@ Item {
           textFormat: Text.PlainText
           id: handBackLabel
           text: "Hand back runs: " + (root.device ? root.device.handBackCommand : "")
-          color: Color.muted
+          color: Commons.Color.muted
           elide: Text.ElideRight
           width: column.width - handBackButton.width - Style.spacing.sm
           font.family: Style.font.family

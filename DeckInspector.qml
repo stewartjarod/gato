@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import "DeckModel.js" as Model
 
 // Key, dial, strip segment or pedal editor for the selected slot. A view: the tab owns the keyboard state and
@@ -26,7 +27,7 @@ Column {
     textFormat: Text.PlainText
     width: root.width
     text: root.title
-    color: Color.menu.text
+    color: Commons.Color.menu.text
     font.family: Style.font.family
     font.pixelSize: Style.font.subtitle
     font.bold: true
@@ -44,7 +45,7 @@ Column {
       width: root.width
       height: Style.spacing.controlHeight
       radius: Style.cornerRadius
-      color: line.index === root.rowIndex ? Util.alpha(Color.accent, Style.selectedFillAlpha) : "transparent"
+      color: line.index === root.rowIndex ? Util.alpha(Commons.Color.accent, Style.selectedFillAlpha) : "transparent"
 
       readonly property string shown: Model.rowText(root.slot, line.modelData)
       readonly property string warn: Model.rowWarning(root.slot, line.modelData, root.version >= 2)
@@ -57,7 +58,7 @@ Column {
         anchors.verticalCenter: parent.verticalCenter
         width: Style.space(96)
         text: line.modelData.label
-        color: Color.muted
+        color: Commons.Color.muted
         elide: Text.ElideRight
         font.family: Style.font.family
         font.pixelSize: Style.font.body
@@ -72,7 +73,7 @@ Column {
         anchors.verticalCenter: parent.verticalCenter
         visible: !(line.index === root.rowIndex && root.editing)
         text: line.shown !== "" ? line.shown : (line.warn !== "" ? line.warn : "-")
-        color: line.warn !== "" ? Color.urgent : (line.shown === "" ? Util.alpha(Color.foreground, 0.4) : Color.foreground)
+        color: line.warn !== "" ? Commons.Color.urgent : (line.shown === "" ? Util.alpha(Commons.Color.foreground, 0.4) : Commons.Color.foreground)
         elide: Text.ElideRight
         font.family: Style.font.family
         font.pixelSize: Style.font.body
@@ -97,7 +98,7 @@ Column {
     width: root.width
     visible: root.rowIndex >= 0 && root.rows[root.rowIndex] !== undefined
     text: visible ? root.rows[root.rowIndex].hint : ""
-    color: Color.muted
+    color: Commons.Color.muted
     wrapMode: Text.WordWrap
     font.family: Style.font.family
     font.pixelSize: Style.font.caption
@@ -109,7 +110,7 @@ Column {
     width: root.width
     visible: text !== ""
     text: root.rowIndex >= 0 && root.rows[root.rowIndex] !== undefined ? Model.rowWarning(root.slot, root.rows[root.rowIndex], root.version >= 2) : ""
-    color: Color.urgent
+    color: Commons.Color.urgent
     wrapMode: Text.WordWrap
     font.family: Style.font.family
     font.pixelSize: Style.font.caption
@@ -121,7 +122,7 @@ Column {
     width: root.width
     visible: root.errorText !== ""
     text: root.errorText
-    color: Color.urgent
+    color: Commons.Color.urgent
     wrapMode: Text.WordWrap
     font.family: Style.font.family
     font.pixelSize: Style.font.body

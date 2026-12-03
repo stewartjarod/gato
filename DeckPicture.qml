@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 
 // A picture of one Stream Deck model with the selected page drawn on it. Sized from the model layout (keys grid,
 // dials, strip segments, pedals). Clicking a slot reports it; the tab decides what a click does.
@@ -74,10 +75,10 @@ Item {
           height: root.cellSize
           radius: Style.cornerRadius
           // theme-ok: a colour the user set on this key in deck.json (data, not chrome)
-          color: keyCell.s && keyCell.s.color ? keyCell.s.color : Util.alpha(Color.foreground, 0.06)
+          color: keyCell.s && keyCell.s.color ? keyCell.s.color : Util.alpha(Commons.Color.foreground, 0.06)
           border.width: root.isCursor("keys", keyCell.index) ? Style.space(2) : Style.normalBorderWidth
-          border.color: root.isCursor("keys", keyCell.index) ? Color.accent
-            : (root.isGrab("keys", keyCell.index) ? Color.urgent : Util.alpha(Color.foreground, Style.normalBorderAlpha))
+          border.color: root.isCursor("keys", keyCell.index) ? Commons.Color.accent
+            : (root.isGrab("keys", keyCell.index) ? Commons.Color.urgent : Util.alpha(Commons.Color.foreground, Style.normalBorderAlpha))
 
           Text {
             textFormat: Text.PlainText
@@ -89,7 +90,7 @@ Item {
             elide: Text.ElideRight
             maximumLineCount: 3
             text: keyCell.s ? (root.glyphOf(keyCell.s) && !keyCell.s.label ? root.glyphOf(keyCell.s) : (keyCell.s.label || "")) : String(keyCell.index + 1)
-            color: keyCell.s ? Color.foreground : Util.alpha(Color.foreground, 0.3)
+            color: keyCell.s ? Commons.Color.foreground : Util.alpha(Commons.Color.foreground, 0.3)
             font.family: Style.font.family
             font.pixelSize: keyCell.s && root.glyphOf(keyCell.s) && !keyCell.s.label ? Style.font.displayLarge : Style.font.caption
             renderType: Text.NativeRendering
@@ -118,9 +119,9 @@ Item {
           width: root.cellSize * 0.8
           height: root.cellSize * 0.8
           radius: width / 2
-          color: Util.alpha(Color.foreground, 0.06)
+          color: Util.alpha(Commons.Color.foreground, 0.06)
           border.width: root.isCursor("dials", dialCell.index) ? Style.space(2) : Style.normalBorderWidth
-          border.color: root.isCursor("dials", dialCell.index) ? Color.accent : Util.alpha(Color.foreground, Style.normalBorderAlpha)
+          border.color: root.isCursor("dials", dialCell.index) ? Commons.Color.accent : Util.alpha(Commons.Color.foreground, Style.normalBorderAlpha)
 
           Text {
             textFormat: Text.PlainText
@@ -130,7 +131,7 @@ Item {
             wrapMode: Text.WordWrap
             elide: Text.ElideRight
             text: dialCell.s && dialCell.s.label ? dialCell.s.label : "D" + (dialCell.index + 1)
-            color: dialCell.s ? Color.foreground : Util.alpha(Color.foreground, 0.3)
+            color: dialCell.s ? Commons.Color.foreground : Util.alpha(Commons.Color.foreground, 0.3)
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
             renderType: Text.NativeRendering
@@ -160,9 +161,9 @@ Item {
           width: root.strip ? (stripRow.width - root.gap * (root.strip.segments - 1)) / root.strip.segments : 0
           height: Style.space(28)
           radius: Style.cornerRadius
-          color: Util.alpha(Color.foreground, 0.06)
+          color: Util.alpha(Commons.Color.foreground, 0.06)
           border.width: root.isCursor("strip", segCell.index) ? Style.space(2) : Style.normalBorderWidth
-          border.color: root.isCursor("strip", segCell.index) ? Color.accent : Util.alpha(Color.foreground, Style.normalBorderAlpha)
+          border.color: root.isCursor("strip", segCell.index) ? Commons.Color.accent : Util.alpha(Commons.Color.foreground, Style.normalBorderAlpha)
 
           Text {
             textFormat: Text.PlainText
@@ -171,7 +172,7 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
             text: segCell.s && segCell.s.label ? segCell.s.label : "S" + (segCell.index + 1)
-            color: segCell.s ? Color.foreground : Util.alpha(Color.foreground, 0.3)
+            color: segCell.s ? Commons.Color.foreground : Util.alpha(Commons.Color.foreground, 0.3)
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
             renderType: Text.NativeRendering
@@ -200,15 +201,15 @@ Item {
           width: root.cellSize * 1.2
           height: root.cellSize * 0.6
           radius: Style.cornerRadius
-          color: Util.alpha(Color.foreground, 0.06)
+          color: Util.alpha(Commons.Color.foreground, 0.06)
           border.width: root.isCursor("pedals", pedalCell.index) ? Style.space(2) : Style.normalBorderWidth
-          border.color: root.isCursor("pedals", pedalCell.index) ? Color.accent : Util.alpha(Color.foreground, Style.normalBorderAlpha)
+          border.color: root.isCursor("pedals", pedalCell.index) ? Commons.Color.accent : Util.alpha(Commons.Color.foreground, Style.normalBorderAlpha)
 
           Text {
             textFormat: Text.PlainText
             anchors.centerIn: parent
             text: pedalCell.s && pedalCell.s.press ? "P" + (pedalCell.index + 1) : "Pedal " + (pedalCell.index + 1)
-            color: pedalCell.s ? Color.foreground : Util.alpha(Color.foreground, 0.3)
+            color: pedalCell.s ? Commons.Color.foreground : Util.alpha(Commons.Color.foreground, 0.3)
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
             renderType: Text.NativeRendering

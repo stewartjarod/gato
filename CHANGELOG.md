@@ -6,6 +6,10 @@ All notable changes to this plugin are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **shell:** Omarchy 4.5 / 4.6+ (Qt 6.12) ships its own `QtQuick.Color`, which shadows the bare `Color` singleton. Every colour reference is now `Commons.Color.*` (`import qs.Commons as Commons`)
+- **bar:** the bar icon centres itself on vertical (left/right) bars
+
 ## [0.4.0] - 2026-11-30
 
 ### Added

@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "GatoModel.js" as Model
 
@@ -29,11 +30,12 @@ BarWidget {
 
   BarIconButton {
     id: button
-    anchors.verticalCenter: parent.verticalCenter
+    anchors.verticalCenter: root.vertical ? undefined : parent.verticalCenter
+    anchors.horizontalCenter: root.vertical ? parent.horizontalCenter : undefined
     bar: root.bar
     active: root.icon.accent
-    activeColor: Color.accent
-    foreground: root.icon.warning ? Color.urgent : (root.bar ? root.bar.barForeground : Color.foreground)
+    activeColor: Commons.Color.accent
+    foreground: root.icon.warning ? Commons.Color.urgent : (root.bar ? root.bar.barForeground : Commons.Color.foreground)
     tooltipText: root.icon.tooltip
 
     iconComponent: Component {
@@ -54,7 +56,7 @@ BarWidget {
           width: Style.space(5)
           height: width
           radius: width / 2
-          color: Color.urgent
+          color: Commons.Color.urgent
         }
       }
     }

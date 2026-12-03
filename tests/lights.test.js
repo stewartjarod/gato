@@ -492,7 +492,7 @@ test("the Lights tab row shows 'found by address' muted and plain, only for via 
   assert.match(row, /visible: !root\.editing && root\.light\.via === "address"/)
   const block = row.slice(row.indexOf("found by address") - 400, row.indexOf("found by address") + 400)
   assert.match(block, /textFormat: Text\.PlainText/)
-  assert.match(block, /color: Color\.muted/)
+  assert.match(block, /color: Commons\.Color\.muted/)
 })
 
 test("an address probe answering with another known light's serial changes neither light", () => {

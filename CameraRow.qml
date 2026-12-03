@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 
 // One row of the Camera tab: a label on the left, the control (a switch, a slider, a value) in the slot on the
 // right. The row is selected by the tab's cursor (`hot`). A click activates it; a hover moves the cursor to it.
@@ -21,9 +22,9 @@ Rectangle {
   width: parent ? parent.width : 0
   height: Style.spacing.controlHeight + Style.spacing.sm
   radius: Style.cornerRadius
-  color: row.hot ? Color.menu.selectedBackground : "transparent"
+  color: row.hot ? Commons.Color.menu.selectedBackground : "transparent"
   border.width: row.hot ? Style.normalBorderWidth : 0
-  border.color: Color.menu.selectedBorder
+  border.color: Commons.Color.menu.selectedBorder
 
   Component.onCompleted: {
     if (row.registry && row.rowKey !== "") row.registry[row.rowKey] = row
@@ -50,7 +51,7 @@ Rectangle {
     anchors.verticalCenter: parent.verticalCenter
     text: row.label
     elide: Text.ElideRight
-    color: row.dim ? Color.muted : Color.menu.text
+    color: row.dim ? Commons.Color.muted : Commons.Color.menu.text
     font.family: Style.font.family
     font.pixelSize: Style.font.body
     renderType: Text.NativeRendering

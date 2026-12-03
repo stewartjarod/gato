@@ -1,6 +1,7 @@
 // Ported from io.github.dominicboettger.prompter 0.9.3 (MIT, Dominic Boettger)
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import "PrompterModel.js" as Model
 
 // Prompter tab. Receives its sub-service as `device` (PrompterService) and touches nothing else.
@@ -160,7 +161,7 @@ Item {
       Text {
         textFormat: Text.PlainText
         text: "Prompter"
-        color: Color.menu.text
+        color: Commons.Color.menu.text
         font.family: Style.font.family
         font.pixelSize: Style.font.heading
         font.bold: true
@@ -176,7 +177,7 @@ Item {
           if (!root.device.connected) return "NOT CONNECTED"
           return "ELGATO PROMPTER · " + root.device.prompterName
         }
-        color: Color.muted
+        color: Commons.Color.muted
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
         font.bold: true
@@ -190,7 +191,7 @@ Item {
         width: parent.width
         visible: root.st !== null
         text: root.st ? root.st.summary : ""
-        color: Color.menu.text
+        color: Commons.Color.menu.text
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.body
@@ -202,7 +203,7 @@ Item {
         width: parent.width
         visible: root.st !== null && root.st.problem !== ""
         text: root.st ? root.st.problem + (root.st.fix !== "" ? " · " + root.st.fix : "") : ""
-        color: Color.urgent
+        color: Commons.Color.urgent
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.bodySmall
@@ -214,7 +215,7 @@ Item {
         width: parent.width
         visible: root.device !== null && (root.device.lastError !== "" || root.feedback !== "")
         text: root.feedback !== "" ? root.feedback : (root.device ? root.device.lastError : "")
-        color: Color.urgent
+        color: Commons.Color.urgent
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.bodySmall
@@ -240,7 +241,7 @@ Item {
             topPadding: Style.spacing.md
             bottomPadding: Style.spacing.xxs
             text: String(rowDelegate.modelData.section || "").toUpperCase()
-            color: Color.muted
+            color: Commons.Color.muted
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
             font.bold: true
@@ -254,9 +255,9 @@ Item {
             width: rowDelegate.width
             height: Style.spacing.controlHeight
             radius: Style.cornerRadius
-            color: rowBox.selected ? Color.menu.selectedBackground : "transparent"
+            color: rowBox.selected ? Commons.Color.menu.selectedBackground : "transparent"
             border.width: Style.normalBorderWidth
-            border.color: rowBox.selected ? Color.menu.selectedBorder : "transparent"
+            border.color: rowBox.selected ? Commons.Color.menu.selectedBorder : "transparent"
 
             Text {
               textFormat: Text.PlainText
@@ -264,7 +265,7 @@ Item {
               anchors.leftMargin: Style.spacing.md
               anchors.verticalCenter: parent.verticalCenter
               text: String(rowDelegate.modelData.label || "")
-              color: rowBox.selected ? Color.menu.selectedText : (rowDelegate.modelData.run ? Color.menu.text : Color.muted)
+              color: rowBox.selected ? Commons.Color.menu.selectedText : (rowDelegate.modelData.run ? Commons.Color.menu.text : Commons.Color.muted)
               font.family: Style.font.family
               font.pixelSize: Style.font.body
               renderType: Text.NativeRendering
@@ -276,7 +277,7 @@ Item {
               anchors.rightMargin: Style.spacing.md
               anchors.verticalCenter: parent.verticalCenter
               text: String(rowDelegate.modelData.value || "")
-              color: rowBox.selected ? Color.menu.selectedText : Color.muted
+              color: rowBox.selected ? Commons.Color.menu.selectedText : Commons.Color.muted
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
               renderType: Text.NativeRendering
@@ -298,7 +299,7 @@ Item {
         width: parent.width
         visible: root.device === null
         text: "Prompter service not running."
-        color: Color.muted
+        color: Commons.Color.muted
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.body

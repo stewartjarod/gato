@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "LightsModel.js" as Model
 
@@ -89,7 +90,7 @@ Item {
     Text {
       textFormat: Text.PlainText
       text: "Key Lights"
-      color: Color.menu.text
+      color: Commons.Color.menu.text
       font.family: Style.font.family
       font.pixelSize: Style.font.heading
       font.bold: true
@@ -101,7 +102,7 @@ Item {
       width: parent.width
       visible: root.st !== null
       text: root.st ? root.st.summary : ""
-      color: Color.menu.text
+      color: Commons.Color.menu.text
       wrapMode: Text.WordWrap
       font.family: Style.font.family
       font.pixelSize: Style.font.body
@@ -113,7 +114,7 @@ Item {
       width: parent.width
       visible: root.st !== null && root.st.problem !== ""
       text: root.st ? root.st.problem + (root.st.fix !== "" ? " · " + root.st.fix : "") : ""
-      color: root.st && root.st.state === "degraded" ? Color.urgent : Color.muted
+      color: root.st && root.st.state === "degraded" ? Commons.Color.urgent : Commons.Color.muted
       wrapMode: Text.WordWrap
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
@@ -129,7 +130,7 @@ Item {
       Rectangle {
         anchors.fill: parent
         radius: Style.cornerRadius
-        color: root.cursor === 0 ? Color.menu.selectedBackground : "transparent"
+        color: root.cursor === 0 ? Commons.Color.menu.selectedBackground : "transparent"
       }
       MouseArea { anchors.fill: parent; onClicked: root.cursor = 0 }
 
@@ -144,7 +145,7 @@ Item {
         Text {
           textFormat: Text.PlainText
           text: "All lights"
-          color: Color.menu.text
+          color: Commons.Color.menu.text
           font.family: Style.font.family
           font.pixelSize: Style.font.body
           font.bold: true
@@ -153,7 +154,7 @@ Item {
         Text {
           textFormat: Text.PlainText
           text: root.sum.anyOn ? (root.sum.onCount + " on") : "all off"
-          color: Color.muted
+          color: Commons.Color.muted
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
           renderType: Text.NativeRendering
@@ -170,7 +171,7 @@ Item {
         horizontalAlignment: Text.AlignRight
         text: allSlider.dragging ? Math.round(allSlider.liveValue) + "%"
           : (root.sum.brightnessMixed ? "Mixed" : (root.sum.reachable > 0 ? root.sum.avgBrightness + "%" : "-"))
-        color: Color.menu.text
+        color: Commons.Color.menu.text
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
         font.bold: true
@@ -205,7 +206,7 @@ Item {
       Rectangle {
         anchors.fill: parent
         radius: Style.cornerRadius
-        color: root.cursor === 1 ? Color.menu.selectedBackground : "transparent"
+        color: root.cursor === 1 ? Commons.Color.menu.selectedBackground : "transparent"
       }
       MouseArea { anchors.fill: parent; onClicked: root.cursor = 1 }
 
@@ -219,7 +220,7 @@ Item {
         Text {
           textFormat: Text.PlainText
           text: "Colour"
-          color: Color.menu.text
+          color: Commons.Color.menu.text
           font.family: Style.font.family
           font.pixelSize: Style.font.body
           font.bold: true
@@ -228,7 +229,7 @@ Item {
         Text {
           textFormat: Text.PlainText
           text: "warm to cool"
-          color: Color.muted
+          color: Commons.Color.muted
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
           renderType: Text.NativeRendering
@@ -244,7 +245,7 @@ Item {
         horizontalAlignment: Text.AlignRight
         text: kelvinSlider.dragging ? Math.round(kelvinSlider.liveValue) + " K"
           : (root.sum.temperatureMixed ? "Mixed" : (root.sum.reachable > 0 ? colourRow.baseKelvin + " K" : "-"))
-        color: Color.menu.text
+        color: Commons.Color.menu.text
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
         font.bold: true
@@ -301,7 +302,7 @@ Item {
       width: column.width
       visible: root.lightsCount === 0
       text: "Press R to look for Key Lights on this network."
-      color: Color.muted
+      color: Commons.Color.muted
       wrapMode: Text.WordWrap
       font.family: Style.font.family
       font.pixelSize: Style.font.body

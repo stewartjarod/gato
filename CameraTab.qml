@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "CameraModel.js" as Model
 
@@ -34,8 +35,8 @@ Item {
   // Theme for PanelSlider (it reads foreground and background from `bar`).
   QtObject {
     id: barTheme
-    property color foreground: Color.foreground
-    property color background: Color.background
+    property color foreground: Commons.Color.foreground
+    property color background: Commons.Color.background
   }
 
   // The sections are rebuilt only when the set of controls changes. Values change on every drag, and a rebuilt
@@ -168,7 +169,7 @@ Item {
         textFormat: Text.PlainText
         width: parent.width
         text: root.cameraName
-        color: Color.menu.text
+        color: Commons.Color.menu.text
         elide: Text.ElideRight
         font.family: Style.font.family
         font.pixelSize: Style.font.heading
@@ -181,7 +182,7 @@ Item {
         width: parent.width
         visible: root.st !== null
         text: root.st ? root.st.summary : ""
-        color: root.st && root.st.state === "degraded" ? Color.urgent : Color.muted
+        color: root.st && root.st.state === "degraded" ? Commons.Color.urgent : Commons.Color.muted
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.body
@@ -193,7 +194,7 @@ Item {
         width: parent.width
         visible: root.st !== null && root.st.problem !== ""
         text: root.st ? root.st.problem : ""
-        color: Color.urgent
+        color: Commons.Color.urgent
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.body
@@ -205,7 +206,7 @@ Item {
         width: parent.width
         visible: root.st !== null && root.st.fix !== ""
         text: root.st ? root.st.fix : ""
-        color: Color.menu.text
+        color: Commons.Color.menu.text
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.body
@@ -217,7 +218,7 @@ Item {
         width: parent.width
         visible: root.device !== null && root.device.lastError !== ""
         text: root.device ? root.device.lastError : ""
-        color: Color.urgent
+        color: Commons.Color.urgent
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.bodySmall
@@ -275,7 +276,7 @@ Item {
           horizontalAlignment: Text.AlignRight
           elide: Text.ElideRight
           text: root.userName !== "" ? root.userName : (root.present ? "Nobody" : "No camera")
-          color: Color.menu.text
+          color: Commons.Color.menu.text
           font.family: Style.font.family
           font.pixelSize: Style.font.body
           renderType: Text.NativeRendering
@@ -297,7 +298,7 @@ Item {
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
           text: "Enter"
-          color: Color.muted
+          color: Commons.Color.muted
           font.family: Style.font.family
           font.pixelSize: Style.font.bodySmall
           renderType: Text.NativeRendering
@@ -322,7 +323,7 @@ Item {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             text: root.device && root.device.selectedId === camRow.modelData.id ? "Shown" : ""
-            color: Color.muted
+            color: Commons.Color.muted
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
             renderType: Text.NativeRendering
@@ -344,7 +345,7 @@ Item {
         width: parent.width
         visible: root.device !== null && root.device.unreadable > 0
         text: root.device ? root.device.unreadable + " control(s) the camera could not read are not shown." : ""
-        color: Color.muted
+        color: Commons.Color.muted
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.bodySmall
@@ -356,7 +357,7 @@ Item {
         width: parent.width
         visible: root.device !== null && root.device.controlsTruncated
         text: "The camera's list was cut short; some controls are not shown."
-        color: Color.muted
+        color: Commons.Color.muted
         wrapMode: Text.WordWrap
         font.family: Style.font.family
         font.pixelSize: Style.font.bodySmall
@@ -384,7 +385,7 @@ Item {
               anchors.leftMargin: Style.spacing.lg
               anchors.bottom: parent.bottom
               text: section.modelData.title
-              color: Color.muted
+              color: Commons.Color.muted
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
               font.letterSpacing: 1
@@ -426,7 +427,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: !!crow.ctrl && (crow.ctrl.type === "menu" || crow.ctrl.type === "intmenu")
                 text: crow.ctrl ? (crow.editable ? "‹  " + Model.valueText(crow.ctrl) + "  ›" : Model.valueText(crow.ctrl)) : ""
-                color: crow.editable ? Color.menu.text : Color.muted
+                color: crow.editable ? Commons.Color.menu.text : Commons.Color.muted
                 elide: Text.ElideRight
                 width: parent.width
                 horizontalAlignment: Text.AlignRight
@@ -459,7 +460,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: !!crow.ctrl && crow.ctrl.type === "int"
                 text: crow.ctrl ? String(crow.ctrl.value) : ""
-                color: crow.editable ? Color.menu.text : Color.muted
+                color: crow.editable ? Commons.Color.menu.text : Commons.Color.muted
                 width: Math.round(parent.width * 0.2)
                 horizontalAlignment: Text.AlignRight
                 font.family: Style.font.family

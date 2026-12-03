@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "LightsModel.js" as Model
 
@@ -40,7 +41,7 @@ Item {
   Rectangle {
     anchors.fill: parent
     radius: Style.cornerRadius
-    color: root.selected ? Color.menu.selectedBackground : "transparent"
+    color: root.selected ? Commons.Color.menu.selectedBackground : "transparent"
   }
 
   // Clicking the row selects it. Declared first so the controls on top take their own clicks.
@@ -61,7 +62,7 @@ Item {
       textFormat: Text.PlainText
       anchors.centerIn: parent
       text: "☰"
-      color: Color.muted
+      color: Commons.Color.muted
       font.family: Style.font.family
       font.pixelSize: Style.font.body
       renderType: Text.NativeRendering
@@ -123,7 +124,7 @@ Item {
       visible: !root.editing
       width: parent.width
       text: root.light.name !== undefined ? String(root.light.name) : ""
-      color: Color.menu.text
+      color: Commons.Color.menu.text
       elide: Text.ElideRight
       font.family: Style.font.family
       font.pixelSize: Style.font.body
@@ -136,7 +137,7 @@ Item {
       visible: !root.editing
       width: parent.width
       text: root.statusLine
-      color: root.reachable ? Color.muted : Color.urgent
+      color: root.reachable ? Commons.Color.muted : Commons.Color.urgent
       elide: Text.ElideRight
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
@@ -148,7 +149,7 @@ Item {
       visible: !root.editing && root.light.via === "address"
       width: parent.width
       text: "found by address"
-      color: Color.muted
+      color: Commons.Color.muted
       elide: Text.ElideRight
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
@@ -170,7 +171,7 @@ Item {
       textFormat: Text.PlainText
       anchors.centerIn: parent
       text: "✎"
-      color: Color.menu.text
+      color: Commons.Color.menu.text
       font.family: Style.font.family
       font.pixelSize: Style.font.body
       renderType: Text.NativeRendering

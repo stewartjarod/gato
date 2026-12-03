@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import "DeckModel.js" as Model
 
 // Stream Deck sub-service: the client of the gato-deck daemon socket, the shell's writer of deck.json (the
@@ -379,11 +380,11 @@ Item {
 
   // Shell colour tokens, reduced to the daemon's palette. A theme change re-pushes it (onPaletteChanged).
   readonly property var themePalette: Model.paletteFrom({
-    background: Color.background,
-    foreground: Color.foreground,
-    accent: Color.accent,
-    muted: Color.muted,
-    urgent: Color.urgent
+    background: Commons.Color.background,
+    foreground: Commons.Color.foreground,
+    accent: Commons.Color.accent,
+    muted: Commons.Color.muted,
+    urgent: Commons.Color.urgent
   })
 
   function pushTheme() {

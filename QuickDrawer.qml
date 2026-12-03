@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "GatoModel.js" as Model
 
@@ -143,7 +144,7 @@ Panel {
         Text {
           textFormat: Text.PlainText
           text: "Gato"
-          color: Color.popups.text
+          color: Commons.Color.popups.text
           font.family: Style.font.family
           font.pixelSize: Style.font.subtitle
           font.bold: true
@@ -161,7 +162,7 @@ Panel {
             width: column.width
             height: Style.spacing.popupRowHeight
             radius: Style.cornerRadius
-            color: index === root.cursor ? Color.menu.selectedBackground : "transparent"
+            color: index === root.cursor ? Commons.Color.menu.selectedBackground : "transparent"
             opacity: modelData.usable ? 1.0 : 0.5
 
             Text {
@@ -170,7 +171,7 @@ Panel {
               anchors.leftMargin: Style.spacing.controlPaddingX
               anchors.verticalCenter: parent.verticalCenter
               text: rowRect.modelData.label
-              color: Color.popups.text
+              color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.body
               renderType: Text.NativeRendering
@@ -185,7 +186,7 @@ Panel {
               elide: Text.ElideRight
               horizontalAlignment: Text.AlignRight
               text: rowRect.modelData.usable ? rowRect.modelData.value : rowRect.modelData.reason
-              color: rowRect.modelData.usable ? Color.popups.text : Color.muted
+              color: rowRect.modelData.usable ? Commons.Color.popups.text : Commons.Color.muted
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
               renderType: Text.NativeRendering
@@ -205,7 +206,7 @@ Panel {
           width: column.width
           topPadding: Style.spacing.sm
           text: Model.DRAWER_LEGEND
-          color: Color.muted
+          color: Commons.Color.muted
           wrapMode: Text.WordWrap
           font.family: Style.font.family
           font.pixelSize: Style.font.caption

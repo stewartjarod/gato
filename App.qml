@@ -2,6 +2,7 @@ import Quickshell
 import Quickshell.Wayland
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "GatoModel.js" as Model
 
@@ -100,7 +101,7 @@ Item {
     // Backdrop: click outside the card to close.
     Rectangle {
       anchors.fill: parent
-      color: Util.alpha(Color.background, 0.35)
+      color: Util.alpha(Commons.Color.background, 0.35)
     }
     MouseArea {
       anchors.fill: parent
@@ -113,9 +114,9 @@ Item {
       width: Math.min(Style.space(1280), parent.width - Style.space(48))
       height: Math.min(Style.space(800), parent.height - Style.space(48))
       radius: Style.cornerRadius
-      color: Color.menu.background
+      color: Commons.Color.menu.background
       border.width: Style.normalBorderWidth
-      border.color: Color.menu.border
+      border.color: Commons.Color.menu.border
 
       // Swallow clicks on the card so they do not reach the backdrop.
       MouseArea { anchors.fill: parent }
@@ -164,7 +165,7 @@ Item {
             Text {
               textFormat: Text.PlainText
               text: "Gato"
-              color: Color.menu.text
+              color: Commons.Color.menu.text
               font.family: Style.font.family
               font.pixelSize: Style.font.title
               font.bold: true
@@ -180,9 +181,9 @@ Item {
                 width: sidebar.width
                 height: Style.spacing.controlHeight
                 radius: Style.cornerRadius
-                color: index === root.tabPos ? Color.menu.selectedBackground : "transparent"
+                color: index === root.tabPos ? Commons.Color.menu.selectedBackground : "transparent"
                 border.width: index === root.tabPos ? Style.normalBorderWidth : 0
-                border.color: Color.menu.selectedBorder
+                border.color: Commons.Color.menu.selectedBorder
 
                 Text {
                   textFormat: Text.PlainText
@@ -190,7 +191,7 @@ Item {
                   anchors.leftMargin: Style.spacing.controlPaddingX
                   anchors.verticalCenter: parent.verticalCenter
                   text: modelData.label
-                  color: index === root.tabPos ? Color.menu.selectedText : Color.menu.text
+                  color: index === root.tabPos ? Commons.Color.menu.selectedText : Commons.Color.menu.text
                   font.family: Style.font.family
                   font.pixelSize: Style.font.body
                   renderType: Text.NativeRendering
@@ -201,7 +202,7 @@ Item {
                   anchors.rightMargin: Style.spacing.controlPaddingX
                   anchors.verticalCenter: parent.verticalCenter
                   text: String(index + 1)
-                  color: Color.muted
+                  color: Commons.Color.muted
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   renderType: Text.NativeRendering
@@ -237,7 +238,7 @@ Item {
           anchors.bottom: parent.bottom
           anchors.margins: Style.spacing.panelPadding
           text: root.legend
-          color: Color.muted
+          color: Commons.Color.muted
           elide: Text.ElideRight
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
