@@ -1,5 +1,5 @@
 # gato-deck release pin, written by scripts/release.sh --pin. Do not edit by hand.
 # x86_64 is the release asset CI built for tag. setup.sh uses it only when source matches the deck sources.
-tag=v0.4.1
-source=474edb83bb4f86f0e8bd7d6e84622f90d0e34a73572d21dc59b5b1736e715f24
-x86_64=fd7f087870e71cfcb717811d4c831e322cf2ff80f2d62d415695859452cc5398
+tag=v0.4.2
+source=7df74f25375b0d1ad67dd673490194b28beaa1a2a75d42117529cda88f79c871
+x86_64=efe92cdbe8ab5f1a1f86b601892fe436ed6162aa49c0928b5520df1f9d3aa126
