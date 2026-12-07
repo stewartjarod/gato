@@ -6,6 +6,13 @@ All notable changes to this plugin are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-07
+
+### Fixed
+- **widget:** work without a service under a replacement bar
+- **widget:** show camera dot and warning tint under a replacement bar
+- **obs:** hold the request deadline across queueing and slow reads
+
 ## [0.4.1] - 2026-12-02
 
 ### Fixed
@@ -104,7 +111,8 @@ These versions were released before this repository was published, so they have 
 - **prompter:** handle monitor changes after derived bindings update
 - **deck:** drop the read-only implicitHeight assignment on DeckField's Loader
 
-[Unreleased]: https://github.com/stewartjarod/gato/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/stewartjarod/gato/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/stewartjarod/gato/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/stewartjarod/gato/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/stewartjarod/gato/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/stewartjarod/gato/releases/tag/v0.3.0
