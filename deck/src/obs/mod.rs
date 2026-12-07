@@ -542,6 +542,8 @@ struct Outgoing {
     request: &'static str,
     data: Map<String, Value>,
     reply: mpsc::Sender<Result<(), String>>,
+    /// The caller stops waiting here: an action still queued past it is dropped, never sent late.
+    deadline: Instant,
 }
 
 enum Pending {
@@ -738,6 +740,7 @@ impl Pool {
                 request,
                 data: data.clone(),
                 reply: tx,
+                deadline,
             });
         }
         Some(
@@ -830,6 +833,10 @@ fn serve(
             return Ok(());
         }
         for out in conn.take_outbox() {
+            if Instant::now() >= out.deadline {
+                let _ = out.reply.send(Err(late()));
+                continue;
+            }
             if pending.len() >= MAX_OUTSTANDING {
                 let _ = out.reply.send(Err("too many OBS requests waiting".into()));
                 continue;

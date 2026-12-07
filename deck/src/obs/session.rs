@@ -36,8 +36,38 @@ pub enum Incoming {
     Nothing,
 }
 
+/// The socket, with a cap on how long ONE websocket read may run in all. A read timeout only bounds a
+/// single `read(2)`; a peer that drips a message one byte at a time keeps every `read(2)` short and
+/// one `WebSocket::read` going for as long as the message takes. Past `until` this reports
+/// `WouldBlock` (tungstenite keeps the partial message and resumes it on the next read).
+struct Bounded {
+    tcp: TcpStream,
+    until: Instant,
+}
+
+impl Read for Bounded {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let now = Instant::now();
+        if now >= self.until {
+            return Err(ErrorKind::WouldBlock.into());
+        }
+        self.tcp
+            .set_read_timeout(Some((self.until - now).min(POLL).max(Duration::from_millis(1))))?;
+        self.tcp.read(buf)
+    }
+}
+
+impl Write for Bounded {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.tcp.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.tcp.flush()
+    }
+}
+
 pub struct Session {
-    ws: WebSocket<TcpStream>,
+    ws: WebSocket<Bounded>,
     flood: FloodGuard,
     next_id: u64,
     last_heard: Instant,
@@ -114,9 +144,10 @@ impl Session {
             .set_write_timeout(Some(HANDSHAKE_TIMEOUT))
             .map_err(|e| format!("socket setup failed ({})", e.kind()))?;
         let leftover = upgrade(&stream, host, addr.port(), deadline)?;
-        stream
-            .set_read_timeout(Some(POLL))
-            .map_err(|e| format!("socket setup failed ({})", e.kind()))?;
+        let stream = Bounded {
+            tcp: stream,
+            until: Instant::now(),
+        };
         let config = WebSocketConfig::default()
             .max_message_size(Some(MAX_MESSAGE))
             .max_frame_size(Some(MAX_MESSAGE));
@@ -130,6 +161,7 @@ impl Session {
         };
         s.identify(password, subscriptions, deadline)?;
         s.ws.get_ref()
+            .tcp
             .set_write_timeout(Some(WRITE_TIMEOUT))
             .map_err(|e| format!("socket setup failed ({})", e.kind()))?;
         Ok(s)
@@ -173,7 +205,7 @@ impl Session {
             if Instant::now() >= deadline {
                 return Err(late.into());
             }
-            if let Some(text) = self.read_text()? {
+            if let Some(text) = self.read_text(left(deadline).min(POLL))? {
                 let (got, d) = codec::parse_message(&text)?;
                 if got == op {
                     return Ok(d);
@@ -182,8 +214,10 @@ impl Session {
         }
     }
 
-    /// One read: a text message, or `None` (nothing within [`POLL`], or a control frame).
-    fn read_text(&mut self) -> Result<Option<String>, String> {
+    /// One read, in `budget` at most in all (a message that trickles in finishes over later reads): a text
+    /// message, or `None` (nothing in time, or a control frame).
+    fn read_text(&mut self, budget: Duration) -> Result<Option<String>, String> {
+        self.ws.get_mut().until = Instant::now() + budget;
         match self.ws.read() {
             Ok(msg) => {
                 self.last_heard = Instant::now();
@@ -233,7 +267,7 @@ impl Session {
     /// [`KEEPALIVE`] of silence, and an error when that ping goes unanswered for
     /// [`PING_TIMEOUT`].
     pub fn poll(&mut self) -> Result<Incoming, String> {
-        let got = match self.read_text()? {
+        let got = match self.read_text(POLL)? {
             None => Incoming::Nothing,
             Some(text) => {
                 let (op, d) = codec::parse_message(&text)?;

@@ -28,6 +28,8 @@ pub enum Mode {
     Flood,
     /// Says hello and identifies, then never answers a request.
     Mute,
+    /// Upgrades, then drips one huge message a byte at a time, each byte inside the client's read timeout.
+    Drip,
 }
 
 /// What the fake OBS reports, and what it saw.
@@ -241,6 +243,18 @@ fn session(
         Mode::Silent => {
             while !stop.load(Ordering::SeqCst) {
                 recv(&mut ws, frames)?;
+            }
+            return Ok(());
+        }
+        Mode::Drip => {
+            // A text frame header for 60000 bytes, then one byte every 30 ms.
+            let tcp = ws.get_mut();
+            tcp.write_all(&[0x81, 126, 0xEA, 0x60])?;
+            while !stop.load(Ordering::SeqCst) {
+                if tcp.write_all(b"x").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(30));
             }
             return Ok(());
         }

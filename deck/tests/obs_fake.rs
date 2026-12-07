@@ -648,6 +648,33 @@ fn a_server_that_never_says_hello_is_dropped_and_retried() {
 }
 
 #[test]
+fn a_message_that_trickles_in_cannot_outlast_the_request_deadline() {
+    capture_logs();
+    let fake = Fake::start(Mode::Drip, None);
+    let started = Instant::now();
+    let e = obs::send_action(
+        &Pool::default(),
+        &Target {
+            host: "127.0.0.1".into(),
+            port: fake.port,
+            password: None,
+        },
+        None,
+        &Resolver::system(),
+        "ToggleStream",
+        &Map::new(),
+        Instant::now() + Duration::from_millis(800),
+    )
+    .unwrap_err();
+    assert!(e.contains("did not say hello"), "{e}");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "the deadline held: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
 fn a_server_that_stops_answering_requests_is_dropped_and_retried() {
     capture_logs();
     let dir = temp_dir();
