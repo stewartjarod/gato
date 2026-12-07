@@ -152,6 +152,21 @@ function menuState(input) {
   ].join("\n") + "\n"
 }
 
+// Reads the menuState text back into { lights, camera, screen, prompter, playing }. Used by the bar widget when
+// the bar gives it no service (a replacement bar): the lights line is enough for the icon's accent.
+function parseMenuState(text) {
+  var out = { lights: "off", camera: "absent", screen: "absent", prompter: "idle", playing: "no" }
+  var lines = String(text || "").split("\n")
+  for (var n = 0; n < lines.length; n++) {
+    var eq = lines[n].indexOf("=")
+    if (eq > 0) {
+      var key = lines[n].slice(0, eq)
+      if (Object.prototype.hasOwnProperty.call(out, key)) out[key] = lines[n].slice(eq + 1)
+    }
+  }
+  return out
+}
+
 function tabIndex(name) {
   var key = normalizeTabName(name)
   for (var i = 0; i < TABS.length; i++) if (TABS[i].key === key) return i
@@ -375,7 +390,7 @@ if (typeof module !== "undefined") {
     runtimeFile,
     DEVICES, DEVICE_LABELS, STATES, STATE_LABELS, TABS, APP_LEGEND, DRAWER_LEGEND,
     normalizeState, normalizeStatus, isUsable, tone, stateLabel, reasonFor, worstState, problemsOf,
-    statusReport, iconState, menuState, tabIndex, tabKey, cycleTab, digitTab, tabFile, parsePayload, payloadFor,
+    statusReport, iconState, menuState, parseMenuState, tabIndex, tabKey, cycleTab, digitTab, tabFile, parsePayload, payloadFor,
     lastSeenText, clampPct, storeWireText, STORE_WRITE_SCRIPT, STORE_CAS_SCRIPT, STORE_SNAPSHOT_SCRIPT, STORE_MAX_BYTES,
     STORE_REFUSED, planStoreLoad, parseCasResult, STORE_SMALL_MAX_BYTES, storeSnapshotScript, planPlainLoad
   }

@@ -791,3 +791,11 @@ test("GatoStore keeps its document in `doc`; no owner reads a store's `data`", (
   }
   assert.ok(owners >= 5, "found " + owners + " GatoStore owners")
 })
+
+test("parseMenuState reads back what menuState writes, and tolerates junk", () => {
+  const text = M.menuState({ lightsOn: true, cameraPresent: true, prompterConnected: true, mode: "mirror" })
+  assert.deepEqual(M.parseMenuState(text), { lights: "on", camera: "on", screen: "on", prompter: "mirror", playing: "no" })
+  assert.equal(M.parseMenuState("").lights, "off")
+  assert.equal(M.parseMenuState(undefined).camera, "absent")
+  assert.equal(M.parseMenuState("__proto__=x\nlights=on\n=bad").lights, "on")
+})
