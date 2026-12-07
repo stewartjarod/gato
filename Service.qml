@@ -31,7 +31,9 @@ Item {
     prompterConnected: prompterService.connected,
     screenOff: prompterService.screenOff,
     mode: prompterService.mode,
-    playing: prompterService.teleprompterPlaying
+    playing: prompterService.teleprompterPlaying,
+    cameraInUse: cameraService.inUse === true,
+    statuses: ({ lights: root.statusOf("lights"), camera: root.statusOf("camera"), prompter: root.statusOf("prompter"), deck: root.statusOf("deck") })
   })
   onMenuStateChanged: Qt.callLater(root.writeMenuState)
   Component.onCompleted: root.writeMenuState()

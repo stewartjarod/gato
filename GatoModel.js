@@ -120,10 +120,13 @@ function statusReport(snapshots) {
 function iconState(input) {
   var i = input || {}
   var problems = problemsOf(i.statuses)
-  var warning = problems.length > 0
+  var texts = []
+  for (var q = 0; q < problems.length; q++) texts.push(problems[q].label + ": " + problems[q].problem)
+  if (Array.isArray(i.problemTexts)) texts = texts.concat(i.problemTexts)  // from the state file (no service)
+  var warning = texts.length > 0
   var parts = []
   if (warning) {
-    for (var p = 0; p < problems.length; p++) parts.push(problems[p].label + ": " + problems[p].problem)
+    parts = texts
   } else {
     if (i.anyOn === true) parts.push("Key Lights on")
     if (i.cameraInUse === true) parts.push("Facecam in use")
@@ -138,30 +141,39 @@ function iconState(input) {
 
 // State lines for the Omarchy menu's `checked:` guards ($XDG_RUNTIME_DIR/stewartjarod.gato.state). The menu
 // re-runs every guard on each open, so a row checks a line with `grep -qx` instead of calling the shell.
-// input: { lightsOn, cameraPresent, cameraOff, prompterConnected, screenOff, mode, playing }.
+// input: { lightsOn, cameraPresent, cameraOff, cameraInUse, prompterConnected, screenOff, mode, playing, statuses }.
+// The last two lines feed the bar widget under a replacement bar (no service there): `inuse=` for the camera dot,
+// and one `problem=<Device>: <text>` line per degraded device for the warning tint and tooltip.
 function menuState(input) {
   var i = input || {}
   var camera = i.cameraOff === true ? "off" : (i.cameraPresent === true ? "on" : "absent")
   var screen = i.prompterConnected === true ? (i.screenOff === true ? "off" : "on") : "absent"
-  return [
+  var lines = [
     "lights=" + (i.lightsOn === true ? "on" : "off"),
     "camera=" + camera,
     "screen=" + screen,
     "prompter=" + (str(i.mode) || "idle"),
-    "playing=" + (i.playing === true ? "yes" : "no")
-  ].join("\n") + "\n"
+    "playing=" + (i.playing === true ? "yes" : "no"),
+    "inuse=" + (i.cameraInUse === true ? "yes" : "no")
+  ]
+  var problems = problemsOf(i.statuses)
+  for (var p = 0; p < problems.length; p++) {
+    lines.push("problem=" + (problems[p].label + ": " + problems[p].problem).replace(/\s+/g, " "))
+  }
+  return lines.join("\n") + "\n"
 }
 
 // Reads the menuState text back into { lights, camera, screen, prompter, playing }. Used by the bar widget when
 // the bar gives it no service (a replacement bar): the lights line is enough for the icon's accent.
 function parseMenuState(text) {
-  var out = { lights: "off", camera: "absent", screen: "absent", prompter: "idle", playing: "no" }
+  var out = { lights: "off", camera: "absent", screen: "absent", prompter: "idle", playing: "no", inuse: "no", problems: [] }
   var lines = String(text || "").split("\n")
   for (var n = 0; n < lines.length; n++) {
     var eq = lines[n].indexOf("=")
     if (eq > 0) {
       var key = lines[n].slice(0, eq)
-      if (Object.prototype.hasOwnProperty.call(out, key)) out[key] = lines[n].slice(eq + 1)
+      if (key === "problem") out.problems.push(lines[n].slice(eq + 1))
+      else if (key !== "problems" && Object.prototype.hasOwnProperty.call(out, key)) out[key] = lines[n].slice(eq + 1)
     }
   }
   return out

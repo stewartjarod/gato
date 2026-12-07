@@ -11,7 +11,7 @@ import "GatoModel.js" as Model
 // Middle click: lights on/off. Wheel: light brightness. Icon state: Model.iconState.
 // A replacement bar (e.g. Station) never gets a service: serviceFor() stays null by design. Then left click
 // opens the full app, middle click and wheel go through the service's IPC (bar.run), and the icon reads the
-// lights line of the state file the service already writes under $XDG_RUNTIME_DIR.
+// state file the service already writes under $XDG_RUNTIME_DIR (lights, camera in use, problems).
 BarWidget {
   id: root
   moduleName: "stewartjarod.gato"
@@ -19,7 +19,7 @@ BarWidget {
   // Null until the Service exists (the widget must still load).
   readonly property var service: bar?.shell?.serviceFor("stewartjarod.gato") ?? null
 
-  // Fallback icon state when there is no service: the menu state file (lights only; no camera or statuses).
+  // Fallback icon state when there is no service: the menu state file (lights, camera in use, problems).
   FileView {
     id: stateFile
     path: root.service === null ? Model.runtimeFile(Quickshell.env("XDG_RUNTIME_DIR"), "stewartjarod.gato.state") : ""
@@ -33,10 +33,12 @@ BarWidget {
   function ipc(method) { if (root.bar) root.bar.run("omarchy-shell " + root.pluginId + " " + method) }
   readonly property string pluginId: "stewartjarod.gato"
 
+  readonly property var fileState: service === null && stateTick >= 0 ? Model.parseMenuState(stateFile.text()) : null
+
   readonly property var icon: Model.iconState({
-    anyOn: service !== null ? (service.lights ? service.lights.anyOn === true : false)
-      : (stateTick >= 0 && service === null && Model.parseMenuState(stateFile.text()).lights === "on"),
-    cameraInUse: service !== null && service.camera ? service.camera.inUse === true : false,
+    anyOn: service !== null ? (service.lights ? service.lights.anyOn === true : false) : (fileState?.lights === "on"),
+    cameraInUse: service !== null ? (service.camera ? service.camera.inUse === true : false) : (fileState?.inuse === "yes"),
+    problemTexts: fileState ? fileState.problems : [],
     statuses: service !== null ? ({
       lights: service.statusOf("lights"),
       camera: service.statusOf("camera"),

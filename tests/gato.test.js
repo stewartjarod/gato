@@ -223,10 +223,10 @@ test("tone maps states to colour roles", () => {
 })
 
 test("menuState writes one grep-able line per menu toggle", () => {
-  assert.equal(M.menuState({}), "lights=off\ncamera=absent\nscreen=absent\nprompter=idle\nplaying=no\n")
+  assert.equal(M.menuState({}), "lights=off\ncamera=absent\nscreen=absent\nprompter=idle\nplaying=no\ninuse=no\n")
   assert.equal(
     M.menuState({ lightsOn: true, cameraPresent: true, prompterConnected: true, screenOff: false, mode: "mirror", playing: true }),
-    "lights=on\ncamera=on\nscreen=on\nprompter=mirror\nplaying=yes\n")
+    "lights=on\ncamera=on\nscreen=on\nprompter=mirror\nplaying=yes\ninuse=no\n")
   // A camera switched off is not present, but it is "off", not "absent".
   assert.match(M.menuState({ cameraOff: true, prompterConnected: true, screenOff: true }), /camera=off\nscreen=off\n/)
 })
@@ -794,8 +794,21 @@ test("GatoStore keeps its document in `doc`; no owner reads a store's `data`", (
 
 test("parseMenuState reads back what menuState writes, and tolerates junk", () => {
   const text = M.menuState({ lightsOn: true, cameraPresent: true, prompterConnected: true, mode: "mirror" })
-  assert.deepEqual(M.parseMenuState(text), { lights: "on", camera: "on", screen: "on", prompter: "mirror", playing: "no" })
+  assert.deepEqual(M.parseMenuState(text), { lights: "on", camera: "on", screen: "on", prompter: "mirror", playing: "no", inuse: "no", problems: [] })
   assert.equal(M.parseMenuState("").lights, "off")
   assert.equal(M.parseMenuState(undefined).camera, "absent")
   assert.equal(M.parseMenuState("__proto__=x\nlights=on\n=bad").lights, "on")
+})
+
+test("the state file carries camera-in-use and problems, and the icon reads them back without a service", () => {
+  const text = M.menuState({ lightsOn: true, cameraInUse: true, statuses: { lights: degraded("Key Light unreachable", "Check it") } })
+  const f = M.parseMenuState(text)
+  assert.equal(f.inuse, "yes")
+  assert.deepEqual(f.problems, ["Key Lights: Key Light unreachable"])
+  const i = M.iconState({ anyOn: true, cameraInUse: true, problemTexts: f.problems })
+  assert.equal(i.warning, true)
+  assert.equal(i.accent, false)
+  assert.equal(i.dot, true)
+  assert.match(i.tooltip, /Key Light unreachable/)
+  assert.equal(M.parseMenuState(M.menuState({ cameraInUse: true })).problems.length, 0)
 })
