@@ -51,8 +51,9 @@ impl Read for Bounded {
         if now >= self.until {
             return Err(ErrorKind::WouldBlock.into());
         }
-        self.tcp
-            .set_read_timeout(Some((self.until - now).min(POLL).max(Duration::from_millis(1))))?;
+        self.tcp.set_read_timeout(Some(
+            (self.until - now).min(POLL).max(Duration::from_millis(1)),
+        ))?;
         self.tcp.read(buf)
     }
 }

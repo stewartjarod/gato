@@ -315,12 +315,8 @@ fn secret(home: &Path, bin: &Path, args: &[&str], stdin: &str) -> (i32, String, 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+    // A refusal can exit before it reads stdin: a broken pipe here is not a failure.
+    let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
     let out = child.wait_with_output().unwrap();
     (
         out.status.code().unwrap_or(-1),
@@ -654,7 +650,8 @@ fn a_hook_outside_the_temp_dir_is_refused_and_nothing_runs() {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = cmd.spawn().unwrap();
-        child.stdin.take().unwrap().write_all(b"value\n").unwrap();
+        // The hook is refused before stdin is read: a broken pipe here is expected.
+        let _ = child.stdin.take().unwrap().write_all(b"value\n");
         let out = child.wait_with_output().unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
