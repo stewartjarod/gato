@@ -6,6 +6,11 @@ All notable changes to this plugin are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-08
+
+### Fixed
+- **obs:** bound every websocket send by the caller's deadline
+
 ## [0.4.2] - 2026-12-07
 
 ### Fixed
@@ -111,7 +116,8 @@ These versions were released before this repository was published, so they have 
 - **prompter:** handle monitor changes after derived bindings update
 - **deck:** drop the read-only implicitHeight assignment on DeckField's Loader
 
-[Unreleased]: https://github.com/stewartjarod/gato/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/stewartjarod/gato/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/stewartjarod/gato/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/stewartjarod/gato/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/stewartjarod/gato/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/stewartjarod/gato/compare/v0.3.0...v0.4.0
