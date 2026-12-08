@@ -43,6 +43,8 @@ pub enum Incoming {
 struct Bounded {
     tcp: TcpStream,
     until: Instant,
+    /// Past this a write reports `WouldBlock` instead of waiting on the peer's window.
+    write_until: Instant,
 }
 
 impl Read for Bounded {
@@ -60,6 +62,15 @@ impl Read for Bounded {
 
 impl Write for Bounded {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let now = Instant::now();
+        if now >= self.write_until {
+            return Err(ErrorKind::WouldBlock.into());
+        }
+        self.tcp.set_write_timeout(Some(
+            (self.write_until - now)
+                .min(POLL)
+                .max(Duration::from_millis(1)),
+        ))?;
         self.tcp.write(buf)
     }
     fn flush(&mut self) -> std::io::Result<()> {
@@ -148,6 +159,7 @@ impl Session {
         let stream = Bounded {
             tcp: stream,
             until: Instant::now(),
+            write_until: Instant::now(),
         };
         let config = WebSocketConfig::default()
             .max_message_size(Some(MAX_MESSAGE))
@@ -186,7 +198,7 @@ impl Session {
                 Some(codec::auth_string(pw, &c.salt, &c.challenge))
             }
         };
-        self.send_text(codec::identify(auth.as_deref(), subscriptions))?;
+        self.send_text(codec::identify(auth.as_deref(), subscriptions), deadline)?;
         self.wait_for(
             codec::OP_IDENTIFIED,
             deadline,
@@ -237,19 +249,29 @@ impl Session {
         }
     }
 
-    fn send_text(&mut self, text: String) -> Result<(), String> {
-        match self.ws.send(Message::text(text)) {
-            Ok(()) => Ok(()),
-            // Queued; the next read or write flushes it.
-            Err(e) if would_block(&e) => Ok(()),
-            Err(e) => Err(ws_reason(&e)),
+    /// Write `text` completely before `deadline`. A send that cannot finish is an error: the
+    /// half-written message would otherwise sit in the websocket buffer and be flushed after the
+    /// caller gave up, so the session ends and the buffer goes with it.
+    fn send_text(&mut self, text: String, deadline: Instant) -> Result<(), String> {
+        const STUCK: &str = "OBS stopped accepting requests";
+        self.ws.get_mut().write_until = deadline;
+        let mut result = self.ws.send(Message::text(text));
+        while matches!(&result, Err(e) if would_block(e)) {
+            if Instant::now() >= deadline {
+                return Err(STUCK.into());
+            }
+            result = self.ws.flush();
         }
+        result.map_err(|e| ws_reason(&e))
     }
 
     /// Change the event subscriptions (OBS answers with another Identified, which
     /// [`Session::poll`] skips).
     pub fn reidentify(&mut self, subscriptions: u64) -> Result<(), String> {
-        self.send_text(codec::reidentify(subscriptions))
+        self.send_text(
+            codec::reidentify(subscriptions),
+            Instant::now() + WRITE_TIMEOUT,
+        )
     }
 
     /// Send a request; returns its id.
@@ -258,9 +280,20 @@ impl Session {
         request_type: &str,
         data: &Map<String, Value>,
     ) -> Result<String, String> {
+        self.send_by(request_type, data, Instant::now() + WRITE_TIMEOUT)
+    }
+
+    /// [`Session::send`], written out completely before `deadline` (at most [`WRITE_TIMEOUT`]).
+    pub fn send_by(
+        &mut self,
+        request_type: &str,
+        data: &Map<String, Value>,
+        deadline: Instant,
+    ) -> Result<String, String> {
         self.next_id += 1;
         let id = format!("g{}", self.next_id);
-        self.send_text(codec::request(request_type, &id, data))?;
+        let deadline = deadline.min(Instant::now() + WRITE_TIMEOUT);
+        self.send_text(codec::request(request_type, &id, data), deadline)?;
         Ok(id)
     }
 
@@ -295,8 +328,10 @@ impl Session {
                 return Err("OBS stopped answering".into());
             }
             None if self.last_heard.elapsed() >= KEEPALIVE => {
+                self.ws.get_mut().write_until = Instant::now() + WRITE_TIMEOUT;
                 match self.ws.send(Message::Ping(Default::default())) {
                     Ok(()) => {}
+                    // A ping left queued is harmless: PING_TIMEOUT ends the session if unanswered.
                     Err(e) if would_block(&e) => {}
                     Err(e) => return Err(ws_reason(&e)),
                 }
@@ -353,5 +388,25 @@ fn upgrade(
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
             Err(e) => return Err(format!("the upgrade failed ({})", e.kind())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn a_write_past_its_deadline_is_refused_not_waited_on() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let tcp = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let mut b = Bounded {
+            tcp,
+            until: Instant::now(),
+            write_until: Instant::now(),
+        };
+        assert_eq!(b.write(b"x").unwrap_err().kind(), ErrorKind::WouldBlock);
+        b.write_until = Instant::now() + Duration::from_secs(1);
+        assert_eq!(b.write(b"x").unwrap(), 1);
     }
 }

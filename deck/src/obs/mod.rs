@@ -841,7 +841,13 @@ fn serve(
                 let _ = out.reply.send(Err("too many OBS requests waiting".into()));
                 continue;
             }
-            let id = s.send(out.request, &out.data)?;
+            let id = match s.send_by(out.request, &out.data, out.deadline) {
+                Ok(id) => id,
+                Err(e) => {
+                    let _ = out.reply.send(Err(e.clone()));
+                    return Err(e);
+                }
+            };
             pending.insert(
                 id,
                 (Pending::Action(out.reply), Instant::now() + REQUEST_TIMEOUT),
@@ -1007,7 +1013,7 @@ pub fn send_action(
         codec::EVENT_SUBSCRIPTIONS,
         deadline,
     )?;
-    let id = s.send(request, data)?;
+    let id = s.send_by(request, data, deadline)?;
     loop {
         if Instant::now() >= deadline {
             return Err(late());
